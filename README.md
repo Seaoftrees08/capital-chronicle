@@ -4,7 +4,7 @@
 
 ## 開発
 
-AI エージェント共通の入口は [AGENTS.md](AGENTS.md) です。[開発フロー](documents/ai-development.md)に、設計・実装の進め方、各ツールの設定、現在の CI をまとめています。
+人間向けの[開発ガイド](documents/ai-development.md)に、案件の始め方と最終マージの手順をまとめています。AI エージェントは [AGENTS.md](AGENTS.md) を入口にし、[design-docs/](design-docs/README.md) のマイルストーン、設計文書、ADR を参照します。
 
 ## ライセンス
 

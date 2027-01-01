@@ -1,5 +1,5 @@
 ---
-applyTo: "design-doc/**/*.md"
+applyTo: "design-docs/**/*.md"
 ---
 
-Use the [design document requirements and design PR flow](../../documents/ai-development.md#設計) for changes under `design-doc/`.
+Use the [design document guide](../../design-docs/README.md) and the [design PR workflow](../../design-docs/workflow.md#設計) for changes under `design-docs/`.
