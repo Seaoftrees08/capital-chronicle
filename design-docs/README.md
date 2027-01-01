@@ -23,6 +23,8 @@ design-docs/
 
 番号付きのパスは命名例。ファイル名の `slug` は英小文字・数字・ハイフンを使う。ワークフローの手順は [workflow.md](workflow.md) を参照する。
 
+計画中のマイルストーンは [共通ゲームトップと既存ゲームの統合](milestones/M001-game-platform-integration.md) を参照する。
+
 | 文書 | 記録する内容 |
 | --- | --- |
 | [マイルストーン](milestones/_template.md) | 到達時に実現していること、対象 Issue、依存関係、完了条件。進捗は紐づく GitHub Milestone や Issue で確認する。 |

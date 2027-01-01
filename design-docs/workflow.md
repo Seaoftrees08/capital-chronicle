@@ -76,6 +76,12 @@ PR は `gh pr create --base <base> --head <head> --title <title> --body-file <pa
 
 作業開始時にリポジトリルートを開く。ルールの自動読み込みがないクライアントでは [AGENTS.md](../AGENTS.md) を明示して開く。各製品向けのファイルは読み込み経路として使い、共通方針は [AGENTS.md](../AGENTS.md) とこの手順で管理する。
 
+### ゲーム開発スキル
+
+案件の進行、ゲーム設計、プレイテストのスキルは [AGENTS.md の一覧](../AGENTS.md#skills)から開く。`.agents/skills/` を読む Codex、Antigravity、Copilot では自動検出を使う。Claude Code や Grok Build で一覧に出ない場合はリンク先の `SKILL.md` を開く。定義は Agent Skills の形式で一か所に置く。 [Agent Skills](https://agentskills.io/specification)・[Codex](https://learn.chatgpt.com/docs/build-skills)・[Antigravity](https://antigravity.google/docs/customization-discovery/)・[Copilot](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/add-skills)
+
+外部の [game-mechanics-skill](https://github.com/luisMDev/game-mechanics-skill) は事例の参照先。上流では再配布ライセンスを確認できず、原著者の投稿を逐語転載した資料が含まれるため、ローカルの写しは Git の除外対象に置く。
+
 ## GitHub の認証と保護
 
 - AI 用には、このリポジトリだけにインストールした GitHub App の短期インストールトークンを使う。通常は Contents、Issues、Pull requests を Write、Actions と Checks を Read にする。CI ファイルの変更を合意に含む作業だけ Workflows の Write を別途認める。管理権限とルールのバイパスは付与しない。エージェント側で `GH_TOKEN` を使えるようにし、Git push も同じ App の認証を使う。トークンの取得と更新は、管理者が設定した認証元から行う。 [GitHub App の権限](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)・[インストール認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
