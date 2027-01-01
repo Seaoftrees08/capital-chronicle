@@ -49,3 +49,7 @@ design-docs/
 - 基本設計ではシステム境界、構成要素、実行時の流れを扱い、詳細設計では実装と検証に必要な内容まで掘り下げる。 [arc42 テンプレート](https://arc42.org/overview/)
 - 設計判断の根拠は番号付き ADR として管理し、置き換えの履歴を残す。 [Michael Nygard の ADR](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)・[MADR](https://adr.github.io/madr/)
 - マイルストーン文書に完了条件を記し、進捗集計には Issue と PR の紐付けを使う。 [GitHub Milestones](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/about-milestones)
+
+## 本編の横断資料
+
+[ロードマップ](roadmap.md) は本編の複数案件を横断する計画、[研究ツリー](research-tree.md) は研究ルールの正本、[試合ルール案](match-rules.md) と [基本設計・プレイテスト準備](design-and-playtest-plan.md) は設計の入力と検証計画。案件の合意・基本設計・詳細設計は `features/<issue>/`、技術判断は `adr/`、既存作品の移行計画は `milestones/` に置く。試合で操作する単位は「部隊」、収入施設は「農地」、研究の設備は「研究施設」と記す。
