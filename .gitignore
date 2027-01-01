@@ -1,2 +1,12 @@
 /draft/game-mechanics-skill.md
 /.worktrees/
+/node_modules/
+/build/
+/dist/
+/var/
+/playwright-report/
+/test-results/
+/.env
+/.env.local
+*.pem
+/gh_auth.ps1

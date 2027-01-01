@@ -1,0 +1,11 @@
+.git
+node_modules
+build
+dist
+var
+.worktrees
+.env*
+*.pem
+gh_auth.ps1
+playwright-report
+test-results

@@ -1,0 +1,32 @@
+substitutions:
+  _REGION: asia-northeast1
+  _SERVICE: capital-chronicle
+  _RELEASE_SHA: local
+steps:
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        url="$$(gcloud run services describe '${_SERVICE}' --region='${_REGION}' --project='$PROJECT_ID' --format='value(status.url)')"
+        test -n "$$url"
+        curl --fail --silent --show-error --max-time 30 "$$url/api/release-status"
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -t, '${_REGION}-docker.pkg.dev/$PROJECT_ID/capital-chronicle/app:${_RELEASE_SHA}', .]
+  - name: gcr.io/cloud-builders/docker
+    args: [push, '${_REGION}-docker.pkg.dev/$PROJECT_ID/capital-chronicle/app:${_RELEASE_SHA}']
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        image='${_REGION}-docker.pkg.dev/$PROJECT_ID/capital-chronicle/app'
+        digest="$$(gcloud artifacts docker images describe "$$image:${_RELEASE_SHA}" --format='value(image_summary.digest)')"
+        test -n "$$digest"
+        url="$$(gcloud run services describe '${_SERVICE}' --region='${_REGION}' --project='$PROJECT_ID' --format='value(status.url)')"
+        curl --fail --silent --show-error --max-time 30 "$$url/api/release-status"
+        gcloud run services update '${_SERVICE}' --region='${_REGION}' --project='$PROJECT_ID' --image="$$image@$$digest" --quiet
+        gcloud run services update-traffic '${_SERVICE}' --region='${_REGION}' --project='$PROJECT_ID' --to-latest --quiet
+        curl --fail --silent --show-error --max-time 30 "$$url/api/health"
+options:
+  logging: CLOUD_LOGGING_ONLY
