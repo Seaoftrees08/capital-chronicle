@@ -4,6 +4,8 @@
 
 リポジトリルートから、Git と認証済みの GitHub CLI を使える AI セッションに次を渡す。担当 AI は状態を引き継ぎ、最終マージ依頼か具体的なブロッカーまで進める。エージェントごとに操作を依頼し直す必要はない。
 
+基盤整備中に直接反映が許可された変更は、手元で検証したうえで `main` に反映し、push 後の CI を確認する。設計を伴う通常開発は、以下の Issue と PR のフローで進める。
+
 > Issue #123 を担当してください。AGENTS.md とこの開発フローを読み、Issue と関連 PR の状態を確認してください。初期合意があれば設計・実装・独立レビューを自律的に進め、main へのマージを人間に依頼してください。
 
 初期合意が済んだ Issue は、同じ依頼を非対話のエージェントにも渡せる。たとえば、必要なネットワークと GitHub App の認証を用意した専用環境で、リポジトリルートから実行する。
@@ -43,7 +45,7 @@ Issue がない場合は担当 AI が公開可能な内容で作成する。初�
 1. `origin/delivery/<issue番号>` を取得し、マージされた設計を含むことを確かめる。案件ブランチの上で実装し、設計の受け入れ条件ごとに検証する。修正の過程で設計の変更が必要になったら、同じ案件ブランチ上の設計 PR に戻す。既に実装 PR がある場合は、設計レビューとマージ後に実装 PR 全体を再検証する。
 2. `.github/PULL_REQUEST_TEMPLATE/implementation.md` を参考に本文を作り、`delivery/<issue番号>` → `main` の実装 PR を開く。Issue 番号、設計 PR とマージコミット、受け入れ条件ごとの確認結果を記録する。作業中は draft にできる。
 3. [独立レビュー](#独立レビューと修正)と CI を通す。競合や未解決の指摘を解消し、ベースまたはヘッドが変われば再検証する。
-4. 最終 SHA のレビューが `PASS`、CI が成功、受け入れ条件がすべて検証済みであれば、`gh pr ready <実装PR番号>` で draft を解除する。PR 本文に確認結果と残る制約をまとめ、所有者に PR リンクと確認してほしい項目を添えてマージを依頼する。追加修正があれば、修正後の SHA でも同じ確認を行う。
+4. 最終 SHA のレビューが `PASS`、CI が成功、受け入れ条件がすべて検証済みであれば、`gh pr ready <実装PR番号>` で draft を解除する。PR 本文に確認結果と残る制約をまとめ、担当する共同開発者に PR リンクと確認してほしい項目を添えてマージを依頼する。追加修正があれば、修正後の SHA でも同じ確認を行う。
 
 PR は `gh pr create --base <base> --head <head> --title <title> --body-file <path>` で作成できる。現在の状態の確認には `gh pr view <番号> --json baseRefName,baseRefOid,headRefName,headRefOid,isDraft,mergeStateStatus,state,url` と `gh pr checks <番号> --watch` を使う。必要なチェックがまだ登録されていない場合は、Actions の実行一覧で起動を確認する。PR のファイルを使って公開本文を書く場合は、公開してよい内容を確認する。
 
@@ -69,19 +71,19 @@ PR は `gh pr create --base <base> --head <head> --title <title> --body-file <pa
 ## GitHub の認証と保護
 
 - AI 用には、このリポジトリだけにインストールした GitHub App の短期インストールトークンを使う。通常は Contents、Issues、Pull requests を Write、Actions と Checks を Read にする。CI ファイルの変更を合意に含む作業だけ Workflows の Write を別途認める。管理権限とルールのバイパスは付与しない。エージェント側で `GH_TOKEN` を使えるようにし、Git push も同じ App の認証を使う。トークンの取得と更新は、管理者が設定した認証元から行う。 [GitHub App の権限](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)・[インストール認証](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
-- 所有者は `main` の更新を、所有者だけが PR から実行できるルールで保護する。PR 必須・削除禁止・強制 push 禁止・必須 CI は、バイパスのない別のルールセットで管理する。案件ブランチは AI の認証で設計 PR をマージできるようにする。 [ルールセットの作成](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
+- GitHub の `main` のルールは、ブランチの削除と強制 push を禁止する。書き込み権限を持つ共同開発者は PR をマージできる。基盤整備中の直接反映に対応するため、PR と CI の確認は運用手順で扱う。 [リポジトリのルール](https://github.com/Seaoftrees08/capital-chronicle/rules)
 - セッションを開始する実行環境に必要な権限を設定しておく。公開 Issue や PR のコメントから書き込み可能な AI セッションを自動起動する設定は置かない。進行には、所有者の初期合意を確認した担当 AI セッションを一度起動する。セッションが終了した場合は、同じ Issue を指定して再開できる。
 
 ### 初回の認証設定
 
 アカウント設定で自分のアカウントにのみインストールできる GitHub App を登録し、上記のリポジトリ権限を指定する。担当 AI をセッションから起動する運用では Webhook とユーザー OAuth の設定は不要。インストール対象は `capital-chronicle` だけを選ぶ。App の秘密鍵は認証元のシークレット管理に保存し、担当 AI には実行時に必要なインストールトークンを渡す。有効期限が来たら認証元で更新する。セットアップ後は、人間の GitHub 認証にアクセスできない環境で、Issue の読み取り、作業ブランチへの push、設計 PR の作成とマージを確認する。 [GitHub App の登録](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)・[トークンの発行](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
 
-### 所有者による最終マージ
+### 通常開発の最終マージ
 
-PR でレビュー記録と `repository-checks` の成功を確認する。GitHub にブランチ更新の制限によるブロックが表示される場合は、所有者アカウントで PR 上の **bypass rules** の選択肢を使う。所有者に認められたバイパスは `main` の更新制限のルールセットに適用される。CI と PR の必須条件は別のルールセットで引き続き適用される。
+書き込み権限を持つ共同開発者が、最新コミットのレビュー記録と `repository-checks` の成功を確認し、PR から `main` にマージする。AI はマージ依頼までを担当する。
 
 ## CI
 
-GitHub Actions の `repository-checks` は `main` と `delivery/*` への PR で、Git の空白チェックと共通指示ファイルの読み込み経路を検査する。案件ブランチへの設計 PR では、ブランチと Issue 番号の対応、設計以外の変更がないこと、必要な見出しに本文があることも検査する。設計の妥当性は独立レビューで判断する。
+GitHub Actions の `repository-checks` は `main` への push と、`main` または `delivery/*` 向けの PR で共通指示ファイルの読み込み経路を検査する。PR では Git の空白も検査する。案件ブランチへの設計 PR では、ブランチと Issue 番号の対応、設計以外の変更がないこと、必要な見出しに本文があることも検査する。設計の妥当性は独立レビューで判断する。
 
-アプリの開発スタックを決める設計で、ロックファイルによる依存関係の再現、フォーマット、静的解析、テスト、ビルドのローカルコマンドと CI を決める。CI のジョブ名を変える場合は、必須チェックの設定も合わせて更新する。
+アプリの開発スタックを決める設計で、ロックファイルによる依存関係の再現、フォーマット、静的解析、テスト、ビルドのローカルコマンドと CI を決める。
