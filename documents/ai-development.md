@@ -72,6 +72,14 @@ PR は `gh pr create --base <base> --head <head> --title <title> --body-file <pa
 - 所有者は `main` の更新を、所有者だけが PR から実行できるルールで保護する。PR 必須・削除禁止・強制 push 禁止・必須 CI は、バイパスのない別のルールセットで管理する。案件ブランチは AI の認証で設計 PR をマージできるようにする。 [ルールセットの作成](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
 - セッションを開始する実行環境に必要な権限を設定しておく。公開 Issue や PR のコメントから書き込み可能な AI セッションを自動起動する設定は置かない。進行には、所有者の初期合意を確認した担当 AI セッションを一度起動する。セッションが終了した場合は、同じ Issue を指定して再開できる。
 
+### 初回の認証設定
+
+アカウント設定で自分のアカウントにのみインストールできる GitHub App を登録し、上記のリポジトリ権限を指定する。担当 AI をセッションから起動する運用では Webhook とユーザー OAuth の設定は不要。インストール対象は `capital-chronicle` だけを選ぶ。App の秘密鍵は認証元のシークレット管理に保存し、担当 AI には実行時に必要なインストールトークンを渡す。有効期限が来たら認証元で更新する。セットアップ後は、人間の GitHub 認証にアクセスできない環境で、Issue の読み取り、作業ブランチへの push、設計 PR の作成とマージを確認する。 [GitHub App の登録](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)・[トークンの発行](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+
+### 所有者による最終マージ
+
+PR でレビュー記録と `repository-checks` の成功を確認する。GitHub にブランチ更新の制限によるブロックが表示される場合は、所有者アカウントで PR 上の **bypass rules** の選択肢を使う。所有者に認められたバイパスは `main` の更新制限のルールセットに適用される。CI と PR の必須条件は別のルールセットで引き続き適用される。
+
 ## CI
 
 GitHub Actions の `repository-checks` は `main` と `delivery/*` への PR で、Git の空白チェックと共通指示ファイルの読み込み経路を検査する。案件ブランチへの設計 PR では、ブランチと Issue 番号の対応、設計以外の変更がないこと、必要な見出しに本文があることも検査する。設計の妥当性は独立レビューで判断する。
