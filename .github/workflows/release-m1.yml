@@ -1,0 +1,37 @@
+name: Release M1
+on:
+  workflow_run:
+    workflows: [M1 tests]
+    branches: [main]
+    types: [completed]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: capital-chronicle-production
+  cancel-in-progress: false
+jobs:
+  cloud-build:
+    if: vars.CC_DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.CC_WIF_PROVIDER }}
+          service_account: ${{ vars.CC_BUILD_SUBMITTER }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and update the Cloud Run service
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CC_CLOUD_BUILD_ACCOUNT: ${{ vars.CC_CLOUD_BUILD_ACCOUNT }}
+        run: |
+          gcloud builds submit --project=capital-chronicle-prod --config=cloudbuild.yaml \
+            --service-account="projects/capital-chronicle-prod/serviceAccounts/$CC_CLOUD_BUILD_ACCOUNT" \
+            --substitutions="_RELEASE_SHA=$RELEASE_SHA" .

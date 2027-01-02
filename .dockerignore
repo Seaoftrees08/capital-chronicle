@@ -1,0 +1,14 @@
+.git
+node_modules
+build
+dist
+var
+.worktrees
+.env*
+*.pem
+gh_auth.ps1
+.gh_auth
+*-debug.log
+gha-creds-*.json
+playwright-report
+test-results
