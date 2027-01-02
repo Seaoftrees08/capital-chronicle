@@ -134,6 +134,7 @@ export class Rooms {
           throw new RoomError('退出済みの試合に観戦で入り直すことはできません', 403);
         }
       }
+      if (runtime.game?.result) throw new RoomError('試合は終了しました', 409);
       const retained = oldToken ? runtime.room.seats.find(seat => seat.digest === digest(oldToken))
         ?? runtime.room.spectators.find(watcher => watcher.digest === digest(oldToken)) : undefined;
       const token = retained ? oldToken : secret();
