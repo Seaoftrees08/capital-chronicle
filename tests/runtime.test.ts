@@ -109,6 +109,11 @@ test('rotates a seat credential, aborts only the live match after a process kill
     throw new Error(`Room did not reach ${target}`);
   }
 
+  link.send({ type: 'format', cooperative: false });
+  link.send({ type: 'ready', ready: true });
+  link.send({ type: 'start' });
+  await link.find(message => message.type === 'error' && String(message.message).includes('両陣営'));
+  link.send({ type: 'format', cooperative: true });
   link.send({ type: 'ready', ready: true });
   link.send({ type: 'start' });
   const first = (await phase('in_match')).match!;

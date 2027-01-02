@@ -191,6 +191,7 @@ function App() {
       {view && joined && (view.phase === 'lobby' || view.phase === 'countdown') && <section className="lobby">
         <div className="heading"><h1>ロビー</h1><button onClick={() => void copyInvite()}>招待URLをコピー</button></div>
         {view.phase === 'countdown' && <p role="status">開始まで {Math.ceil(view.countDownMs / 1000)} 秒</p>}
+        {host && <label>対戦形式<select value={view.settings.cooperative === false ? 'manual' : 'cooperative'} onChange={e => send({ type: 'format', cooperative: e.target.value === 'cooperative' })}><option value="cooperative">対AI協力</option><option value="manual">手動編成</option></select></label>}
         <div className="columns">{sides.map((label, team) => <section className="panel" key={label}><h2>{label}</h2>
           <ul>{view.seats.filter(s => s.team === team && s.connection !== 'left').map(s => <li key={s.id}><div>{s.name}{s.id === view.host && ' · ホスト'}{s.ready && ' · 準備完了'}</div>
             {host && <div className="actions"><button onClick={() => send({ type: 'team', seat: s.id, team: 1 - team })}>チーム変更</button>{s.id !== view.host && <><button onClick={() => send({ type: 'removeSeat', seat: s.id })}>退出</button>{!s.ai && <button onClick={() => send({ type: 'host', seat: s.id })}>ホスト移譲</button>}</>}</div>}</li>)}</ul>

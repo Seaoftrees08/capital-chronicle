@@ -3,7 +3,7 @@ export type Terrain = 'plain' | 'mountain' | 'shallow' | 'deep';
 export type Connection = 'connected' | 'grace' | 'left';
 export type RoomPhase = 'lobby' | 'countdown' | 'in_match' | 'results' | 'closed';
 
-export interface Settings { seasonSeconds: number; spectators: boolean }
+export interface Settings { seasonSeconds: number; spectators: boolean; cooperative?: boolean }
 export interface Seat {
   id: string; name: string; team: TeamId; ai: boolean; ready: boolean;
   connection: Connection; deadline?: number;

@@ -54,7 +54,7 @@ export class Rooms {
     const open = await this.store.openRooms();
     await this.recoverIdle(open);
     return (await this.store.openRooms()).every(room => !['countdown', 'in_match'].includes(room.phase)
-      && !room.seats.some(seat => !seat.ai && seat.connection !== 'left' && seat.deadline !== undefined));
+      && !room.seats.some(seat => !seat.ai && seat.connection !== 'left'));
   }
 
   private async recoverIdle(open: RoomRecord[]) {
@@ -110,7 +110,7 @@ export class Rooms {
       if (!this.config.accepting()) throw new RoomError('新規ルームの受付を停止しています', 503);
       if (old) throw new RoomError('もう一度ルームを作ってください', 409);
       const record: RoomRecord = { id, phase: 'lobby', host: host.id, revision: 1,
-        settings: { seasonSeconds: Math.max(this.config.minSeason, Math.min(90, this.config.maxSeason)), spectators: false },
+        settings: { seasonSeconds: Math.max(this.config.minSeason, Math.min(90, this.config.maxSeason)), spectators: false, cooperative: true },
         seats: [host], spectators: [], owner: this.instance, epoch: 1, leaseUntil: now + this.config.leaseMs };
       return [record, record] as const;
     }, this.config.maxRooms).catch(async error => {
@@ -135,19 +135,27 @@ export class Rooms {
           throw new RoomError('退出済みの試合に観戦で入り直すことはできません', 403);
         }
       }
-      const token = secret();
+      const retained = oldToken ? runtime.room.seats.find(seat => seat.digest === digest(oldToken))
+        ?? runtime.room.spectators.find(watcher => watcher.digest === digest(oldToken)) : undefined;
+      const token = retained ? oldToken : secret();
       await this.update(runtime, room => {
         if (room.phase === 'closed') throw new RoomError('このルームは閉鎖されました', 410);
+        if (!this.config.accepting()) throw new RoomError('現在は新規参加の受付を停止しています', 503);
         if (room.phase === 'in_match' || room.phase === 'results') {
           if (!room.settings.spectators || room.spectators.filter(s => s.allowed).length >= 8) throw new RoomError('現在は観戦できません', 403);
-          room.spectators.push({ id: randomUUID(), digest: digest(token), allowed: true });
+          const former = room.spectators.find(watcher => watcher.id === retained?.id);
+          if (former) former.allowed = true;
+          else room.spectators.push({ id: randomUUID(), digest: digest(token), allowed: true });
         } else {
           if (room.phase !== 'lobby' || room.seats.filter(s => !s.ai && s.connection !== 'left').length >= 6
               || room.seats.filter(s => s.connection !== 'left').length >= 12) throw new RoomError('ルームは満席か開始準備中です', 409);
           if (room.seats.some(s => s.connection !== 'left' && s.name.toLowerCase() === name.toLowerCase())) throw new RoomError('その表示名は使われています', 409);
           const human0 = room.seats.filter(s => s.team === 0 && s.connection !== 'left').length;
-          room.seats = room.seats.filter(s => !s.ai || s.connection !== 'left');
-          room.seats.push(this.makeSeat(name, human0 < 6 ? 0 : 1, token));
+          const seat = this.makeSeat(name, human0 < 6 ? 0 : 1, token);
+          if (retained) { seat.id = retained.id; seat.generation = 'generation' in retained ? retained.generation + 1 : 0; }
+          room.spectators = room.spectators.filter(s => s.id !== seat.id);
+          room.seats = room.seats.filter(s => s.id !== seat.id && (!s.ai || s.connection !== 'left'));
+          room.seats.push(seat);
         }
       });
       return { id, token };
@@ -232,15 +240,14 @@ export class Rooms {
       if (room.leaseUntil > now) throw new RoomError('試合サーバーへの再接続を待っています', 503);
       const playing = room.phase === 'countdown' || room.phase === 'in_match';
       for (const seat of room.seats.filter(s => !s.ai && s.connection !== 'left')) {
-        if ((seat.connection === 'grace' || !playing) && (seat.deadline ?? Infinity) <= now) seat.connection = 'left';
-        else { seat.connection = 'grace'; seat.deadline = now + this.config.graceMs; }
+        if ((seat.deadline ?? Infinity) <= now) seat.connection = 'left';
+        else { seat.connection = 'grace'; seat.deadline ??= now + this.config.graceMs; }
       }
       if (playing) {
         room.notice = { id: room.activeMatch ?? randomUUID(), reason: 'server_restart', endedAt: now,
           text: 'サーバーの再起動により試合を中断しました。同じルームから再戦できます。' };
-        room.phase = 'lobby';
-        delete room.activeMatch; delete room.startAt;
-        for (const s of room.seats) s.ready = s.ai;
+        this.recordAbort(room, 'server_restart', now);
+        this.backToLobby(room);
       }
       if (room.seats.some(seat => seat.id === room.host && seat.connection === 'left')) {
         room.host = null;
@@ -333,6 +340,7 @@ export class Rooms {
   private broadcast(runtime: Runtime) {
     if (performance.now() >= runtime.stopAt) { this.stop(runtime); return; }
     const room = runtime.room;
+    if (room.phase === 'in_match' && runtime.game?.result) return;
     const views = new Map<string, NonNullable<RoomView['match']>>();
     for (const link of runtime.links.values()) {
       const seat = room.seats.find(s => s.id === link.id && s.generation === link.generation && s.connection === 'connected');
@@ -382,8 +390,15 @@ export class Rooms {
   private backToLobby(room: RoomRecord) {
     room.phase = 'lobby';
     delete room.startAt; delete room.activeMatch;
+    room.seats = room.seats.filter(seat => !seat.automatic);
     for (const s of room.seats) s.ready = s.ai;
     for (const observer of room.spectators) observer.allowed = false;
+  }
+
+  private recordAbort(room: RoomRecord, reason: 'server_restart' | 'all_seats_left', endedAt: number) {
+    if (!room.activeMatch) return;
+    room.abortedMatches ??= {};
+    room.abortedMatches[room.activeMatch] = { epoch: room.epoch, reason, endedAt };
   }
 
   private pause(runtime: Runtime) {
@@ -410,6 +425,7 @@ export class Rooms {
         delete record.hostMissingSince;
       }
       if (!record.seats.some(s => !s.ai && s.connection !== 'left')) {
+        this.recordAbort(record, 'all_seats_left', at);
         record.phase = 'closed'; record.closedReason = '復帰猶予が終了しました';
         delete record.activeMatch;
       }
@@ -462,7 +478,14 @@ export class Rooms {
       } else {
         if (!host || room.phase !== 'lobby') throw new RoomError('ホストがロビーで操作してください', 403);
         const team: TeamId = data.team === 1 ? 1 : 0;
-        if (data.type === 'season') {
+        if (data.type === 'format') {
+          const cooperative = data.cooperative === true;
+          room.settings.cooperative = cooperative;
+          if (cooperative) {
+            room.seats = room.seats.filter(s => !s.ai);
+            for (const s of room.seats) if (s.connection !== 'left') s.team = 0;
+          }
+        } else if (data.type === 'season') {
           const length = number(data.seconds);
           if (length === undefined || length < this.config.minSeason || length > this.config.maxSeason) throw new RoomError('シーズン長が範囲外です');
           room.settings.seasonSeconds = length;
@@ -470,11 +493,13 @@ export class Rooms {
           const target = active.find(s => s.id === data.seat);
           if (!target || target.team !== team && active.filter(s => s.team === team).length >= 6) throw new RoomError('陣営は最大6席です');
           target.team = team;
+          room.settings.cooperative = false;
         } else if (data.type === 'addAi') {
           if (active.length >= 12 || active.filter(s => s.team === team).length >= 6) throw new RoomError('これ以上追加できません');
           let index = 1;
           while (active.some(s => s.name === `AI ${index}`)) index++;
           room.seats.push(this.makeSeat(`AI ${index}`, team));
+          room.settings.cooperative = false;
         } else if (data.type === 'removeSeat') {
           const target = active.find(s => s.id === data.seat && s.id !== room.host);
           if (!target) throw new RoomError('退出させる席を選んでください');
@@ -483,8 +508,8 @@ export class Rooms {
           if (!this.config.accepting()) throw new RoomError('現在は試合の受付を停止しています', 503);
           const humans = active.filter(s => !s.ai);
           if (!humans.length || humans.some(s => !s.ready || s.connection !== 'connected')) throw new RoomError('全員の準備完了を待ってください');
-          if (!active.some(s => s.ai) && humans.every(s => s.team === 0)) {
-            humans.forEach((_, index) => room.seats.push(this.makeSeat(`対戦 AI ${index + 1}`, 1)));
+          if (room.settings.cooperative !== false && !active.some(s => s.ai) && humans.every(s => s.team === 0)) {
+            humans.forEach((_, index) => room.seats.push({ ...this.makeSeat(`対戦 AI ${index + 1}`, 1), automatic: true }));
           } else if (![0, 1].every(team => active.some(s => s.team === team))) throw new RoomError('両陣営に席を割り当ててください');
           room.phase = 'countdown'; room.startAt = Date.now() + 3000; room.activeMatch = randomUUID();
           return;
@@ -531,7 +556,7 @@ export class Rooms {
     const room = runtime.room;
     if (room.phase === 'countdown' && (room.startAt ?? Infinity) <= now) {
       await this.update(runtime, record => {
-        if (record.seats.some(seat => !seat.ai && seat.connection !== 'left' && (!seat.ready || seat.connection !== 'connected'))) this.backToLobby(record);
+        if (!this.config.accepting() || record.seats.some(seat => !seat.ai && seat.connection !== 'left' && (!seat.ready || seat.connection !== 'connected'))) this.backToLobby(record);
         else { record.phase = 'in_match'; delete record.startAt; }
       });
       if (runtime.room.phase !== 'in_match') { this.broadcast(runtime); return; }
@@ -544,7 +569,10 @@ export class Rooms {
       if (!game.paused && game.tick % 20 === 0 && !game.result) {
         for (const ai of room.seats.filter(s => s.ai && s.connection === 'connected')) {
           const choice = game.ai(ai);
-          if (choice) game.order(ai, choice);
+          if (choice) {
+            const error = game.order(ai, choice);
+            if (error) game.rejectedSpending(ai, choice, error);
+          }
         }
       }
       game.step(room.seats);

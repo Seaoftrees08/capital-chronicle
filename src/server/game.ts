@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import {
   FACILITIES, UNITS, other, type Cell, type City, type Facility, type FacilityKind,
   type GameEvent, type GameResult, type GameView, type Seat, type Team, type TeamId, type Terrain, type Unit, type UnitKind,
@@ -59,8 +60,10 @@ export class Match {
   readonly seasonTicks: number;
   private readonly startingSizes: [number, number];
   private readonly enlistments: Enlistment[] = [];
+  private readonly blockedAt = new Map<Unit, number>();
+  private readonly failedGoal = new Map<Unit, number>();
   private readonly lastSeen: [Map<number, number>, Map<number, number>] = [new Map(), new Map()];
-  private serial = 0;
+  private readonly entityIds = new Set<number>();
   private randomState: number;
   tick = 0;
   paused = false;
@@ -108,15 +111,22 @@ export class Match {
     this.events.push({ index: this.events.length, tick: this.tick, season: this.season, kind, label, seat, team, amount, cell });
   }
 
+  private nextEntityId() {
+    let id = randomInt(1, 0x100000000);
+    while (this.entityIds.has(id)) id = randomInt(1, 0x100000000);
+    this.entityIds.add(id);
+    return id;
+  }
+
   private createFacility(kind: FacilityKind, seat: Seat, cell: number, readyAt: number, worker?: Unit) {
-    const f: Facility = { id: ++this.serial, kind, owner: seat.id, team: seat.team, cell, hp: works[kind].hp, readyAt };
+    const f: Facility = { id: this.nextEntityId(), kind, owner: seat.id, team: seat.team, cell, hp: works[kind].hp, readyAt };
     if (worker) { f.worker = worker.id; worker.work = f.id; }
     this.facilities.push(f);
     return f;
   }
 
   private createUnit(kind: UnitKind, seat: Seat, cell: number, barracks: number | undefined) {
-    const unit: Unit = { id: ++this.serial, kind, owner: seat.id, team: seat.team, cell,
+    const unit: Unit = { id: this.nextEntityId(), kind, owner: seat.id, team: seat.team, cell,
       hp: units[kind].hp, next: this.tick, fireAt: this.tick, barracks };
     if (!barracks) unit.expiresAt = this.tick + this.seasonTicks * 4;
     this.units.push(unit);
@@ -138,6 +148,8 @@ export class Match {
   }
 
   private removeUnit(unit: Unit) {
+    this.blockedAt.delete(unit);
+    this.failedGoal.delete(unit);
     this.finishWork(unit);
     const transport = this.facilities.find(f => f.boatUnit === unit.id);
     if (transport) delete transport.boatUnit;
@@ -424,7 +436,10 @@ export class Match {
     const moved = new Set<Unit>();
     const wants = new Map<number, number>();
     for (const next of intents.values()) wants.set(next, (wants.get(next) ?? 0) + 1);
-    const move = (unit: Unit, next: number) => { unit.cell = next; unit.next = this.tick + this.delay(unit); unit.staggered = false; moved.add(unit); };
+    const move = (unit: Unit, next: number) => {
+      unit.cell = next; unit.next = this.tick + this.delay(unit); unit.staggered = false;
+      this.blockedAt.delete(unit); moved.add(unit);
+    };
     for (const [unit, next] of intents) {
       if (moved.has(unit)) continue;
       const other = occupied.get(next);
@@ -449,6 +464,17 @@ export class Match {
           cell => this.water(cell) && !occupied.has(cell) && !this.facilities.some(f => f.cell === cell));
         if (next === unit.cell) delete unit.destination;
         else if (next !== undefined) { boat.cell = next; move(unit, next); }
+      }
+    }
+    for (const unit of this.units) {
+      if (unit.onboard || unit.destination === undefined || moved.has(unit) || unit.next > this.tick) continue;
+      const blocked = this.blockedAt.get(unit) ?? this.tick;
+      this.blockedAt.set(unit, blocked);
+      if (this.tick - blocked >= 30) {
+        this.failedGoal.set(unit, unit.destination);
+        delete unit.destination; delete unit.attack;
+        unit.retreat = false;
+        this.blockedAt.delete(unit);
       }
     }
     return moved;
@@ -527,7 +553,7 @@ export class Match {
   }
 
   private affordableRecovery(team: TeamId) {
-    if (this.facilities.some(f => f.team === team && (f.kind === 'farm' || !this.ready(f)))
+    if (this.facilities.some(f => f.team === team && f.kind === 'farm')
         || this.units.some(u => u.team === team) || this.enlistments.some(e => this.facilities.find(f => f.id === e.barracks)?.team === team)) return true;
     const t = this.teams[team];
     return this.cells.some(cell => cell.team === team && this.cities.some(c => c.seat === cell.plotFor && c.team === team && c.hp > 0))
@@ -621,6 +647,7 @@ export class Match {
     if (team !== null) {
       for (const u of visibleUnits) if (u.team !== team) this.lastSeen[team].set(u.cell, this.season + 1);
     }
+    const events = this.events.filter(e => this.result || e.team === team);
     return { id: this.id, epoch: this.epoch, tick: this.tick, season: this.season, seasonTicks: this.seasonTicks,
       paused: this.paused, width: WIDTH, height: HEIGHT, cells,
       cities: this.cities.filter(c => spectator || c.team === team || sight.has(c.cell)),
@@ -632,15 +659,15 @@ export class Match {
       jobs: this.jobs.filter(j => j.team === team),
       votes: this.cities.filter(city => city.team === team && this.votes.has(city.seat)).map(city => city.seat), result: this.result,
       seen: team === null ? [] : [...this.lastSeen[team]].filter(([cell, expiry]) => expiry > this.season && !sight.has(cell)).map(([cell]) => cell),
-      events: this.events.filter(e => this.result || e.team === team).slice(-35) };
+      events: events.slice(-35).map((event, index) => ({ ...event, index: Math.max(0, events.length - 35) + index })) };
   }
 
   rejectedSpending(seat: Seat, order: Order, error: string) {
-    if (!['build', 'enlist', 'research', 'switch'].includes(order.kind)) return;
+    if (!['build', 'enlist', 'research', 'switch', 'work'].includes(order.kind)) return;
     const name = order.name ?? '';
     const label = Object.hasOwn(works, name) ? FACILITIES[name as FacilityKind]
       : Object.hasOwn(UNITS, name) ? UNITS[name as UnitKind] : TECHNOLOGIES.some(tech => tech.name === name) ? name : '発注';
-    this.log('rejected', `${seat.name} · ${label} · ${error}`, seat.id, seat.team);
+    this.log('rejected', `${seat.name} · ${order.kind === 'work' ? '施工・修理' : label} · ${error}`, seat.id, seat.team);
   }
 
   ai(seat: Seat): Order | undefined {
@@ -666,13 +693,15 @@ export class Match {
     }
     if (!idle) return;
     const target = view.cities.find(c => c.team !== seat.team && c.hp > 0);
-    if (target) return { kind: 'attack', unit: idle.id, cell: target.cell };
-    const row = [2, 7, 12].sort((a, b) => Math.abs(a - Math.floor(idle.cell / WIDTH)) - Math.abs(b - Math.floor(idle.cell / WIDTH)))[0];
+    const lastFailed = this.failedGoal.get(idle);
+    if (target && target.cell !== lastFailed) return { kind: 'attack', unit: idle.id, cell: target.cell };
     const homeSide = seat.team === 0 ? 1 : -1;
     const x = 9 + 4 * homeSide;
     const currentX = idle.cell % WIDTH;
     const targetX = homeSide * (currentX - 9) >= 4 ? 9 + 7 * homeSide : x;
-    const goal = row * WIDTH + targetX;
+    const goals = [2, 7, 12].sort((a, b) => Math.abs(a - Math.floor(idle.cell / WIDTH)) - Math.abs(b - Math.floor(idle.cell / WIDTH)))
+      .map(row => row * WIDTH + targetX);
+    const goal = goals.find(cell => cell !== lastFailed && cell !== idle.cell) ?? goals[0];
     if (idle.cell !== goal) return { kind: 'move', unit: idle.id, cell: goal };
   }
 }

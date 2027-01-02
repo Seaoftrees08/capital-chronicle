@@ -5,7 +5,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import type { GameEvent, GameResult, RoomPhase, Seat, Settings } from '../shared/model.js';
 
 export interface RoomSeat extends Seat {
-  digest?: string; generation: number; transfer?: { digest: string; expiresAt: number };
+  digest?: string; generation: number; automatic?: boolean; transfer?: { digest: string; expiresAt: number };
 }
 export interface Spectator { id: string; digest: string; allowed: boolean }
 export interface RoomRecord {
@@ -15,6 +15,7 @@ export interface RoomRecord {
   activeMatch?: string; startAt?: number; hostMissingSince?: number; closedReason?: string;
   lastResult?: { id: string; result: GameResult; expiresAt?: number };
   notice?: { id: string; text: string; reason: 'server_restart'; endedAt: number };
+  abortedMatches?: Record<string, { epoch: number; reason: 'server_restart' | 'all_seats_left'; endedAt: number }>;
   history?: { id: string; result: GameResult; readers: string[]; expiresAt: number }[];
 }
 export interface Archive {
