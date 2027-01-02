@@ -93,3 +93,60 @@ test('direct room ID, spectator rights, and observer invalid commands', async ({
   await expect(c.getByText('ルームへのアクセスが終了しました')).toBeVisible();
   for (const context of contexts) await context.close();
 });
+
+test('joins by desktop invite and compact touch room ID with the dark theme', async ({ browser, baseURL }) => {
+  const host = await browser.newPage({ baseURL });
+  const invitee = await browser.newPage({ baseURL });
+  const phone = await browser.newPage({ baseURL, viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  const roomId = await invite(host, 'Host');
+  await invitee.goto(`/join/${roomId}`);
+  await invitee.getByLabel('表示名').fill('Desktop');
+  await invitee.getByRole('button', { name: '参加する' }).click();
+  await expect(invitee.getByRole('heading', { name: 'ロビー' })).toBeVisible();
+
+  await phone.goto('/');
+  const root = phone.locator('html');
+  await expect(root).toHaveCSS('--md-surface', '#101513');
+  await phone.emulateMedia({ colorScheme: 'light' });
+  await expect(root).toHaveCSS('--md-surface', '#f5fbf7');
+  await phone.emulateMedia({ colorScheme: 'dark' });
+  await phone.getByLabel('表示名').fill('Touch');
+  await phone.getByLabel('ルーム ID').fill(roomId);
+  const join = phone.getByRole('button', { name: '参加する' });
+  expect((await join.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await join.tap();
+  await expect(phone.getByRole('heading', { name: 'ロビー' })).toBeVisible();
+  await expect(phone.getByRole('banner')).toContainText(roomId);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await phone.getByRole('button', { name: 'Capital Chronicle' }).tap();
+  await expect(phone).toHaveURL(/\/$/);
+  await host.close(); await invitee.close(); await phone.close();
+});
+
+test('operates the battlefield with a keyboard and ignores a drag returning to its origin', async ({ page }) => {
+  await invite(page, 'Keyboard host');
+  await page.getByRole('button', { name: '準備完了', exact: true }).click();
+  await page.getByRole('button', { name: '試合開始' }).click();
+  const surface = page.getByRole('img', { name: '戦場の盤面' });
+  await expect(surface).toBeVisible();
+  const bounds = (await surface.boundingBox())!;
+  const point = { x: bounds.x + bounds.width / 4, y: bounds.y + bounds.height / 4 };
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 36, point.y);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: '命令' })).toBeVisible();
+
+  const board = page.getByRole('group', { name: '盤面操作' });
+  await board.focus();
+  await board.press('Enter');
+  await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toBeVisible();
+  await board.press('ArrowRight');
+  await board.press('Enter');
+  await expect(page.getByRole('heading', { name: 'セル 117 · 平地' })).toBeVisible();
+  await board.press('Escape');
+  await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toHaveCount(0);
+  await board.press('Tab');
+  await expect(board).not.toBeFocused();
+});

@@ -5,11 +5,26 @@
 1. Node.js 24 で `npm ci` を実行する。
 2. `npm run dev` を実行し、`http://localhost:8080` を開く。スマートフォンでは同じネットワーク上でホスト PC の LAN アドレスを開く。
 3. 表示名を入れてルームを作成する。別ブラウザか別端末で招待URLを開くか、トップでルーム ID と表示名を入力する。
-4. ロビーで陣営、AI、季節の長さを設定する。人間全員が準備完了にしたらホストが試合を始める。盤面では操作する部隊を選び、次に移動先などのセルを選ぶ。
+4. ロビーで陣営、AI、季節の長さを設定する。人間全員が準備完了にしたらホストが試合を始める。盤面では操作する部隊を選び、次に移動先などのセルを選ぶ。キーボードでは Tab で盤面に移動し、矢印でセルに移動、Enter または Space で選択、Esc で部隊選択や命令を解除する。
 
 既定ではルーム情報と年表を `var/rooms.json` に保存する。Firestore を検証する場合は Java と Firebase CLI を用意し、別のターミナルで `firebase emulators:start --only firestore --project demo-capital-chronicle` を実行する。`.env.example` の Firestore Emulator 用の設定を `.env` に反映してサーバーを起動する。
 
-`npm run check`、`npm test`、`npm run build`、`npm run test:browser` で検証する。初回のブラウザ検証前に `npx playwright install chromium` を実行する。実機では画面のタップ操作とアプリ切り替え後の復帰を確認する。
+## ブラウザテストプレイ
+
+ローカルと CI は、既存の Playwright を共通の入口にする。初回に `npx playwright install chromium` を実行する。`npm run build` の後で `npm run test:browser` を実行すると、テスト用サーバーが起動する。ローカルのファイルストアを使うため、`.env` や本番サービスへの接続は不要。通常の型検査とゲームルールの検証には `npm run check` と `npm test` を使う。 [Playwright のブラウザ設定](https://playwright.dev/docs/browsers)
+
+| 検証 | 方法と確認項目 |
+| --- | --- |
+| 回帰テスト | デスクトップと Pixel 7 相当のタッチ環境を独立したブラウザコンテキストで起動する。招待URLとルーム ID の両方で参加し、陣営・研究・建築・編成・移動・再接続・降参・年表・観戦許可の変更を確認する。 |
+| 探索テスト | `npm run test:browser -- --ui` で操作の途中状態とスクリーンショットを確認する。ルールや画面の変更があれば、異なる端末幅・操作順・役割で試し、再現する問題は既存テストへ追加する。Vercel の agent-browser はアクセシビリティツリーを使った画面探索の補助が必要になった時点で試す。 |
+| スマートフォン実機 | スクロール中の誤タップ、盤面の操作、アプリ切り替え後の席復帰を実機で確認する。エミュレーションの結果と実機の結果は区別して記録する。 |
+
+失敗時はトレース、該当画面、再現手順を保存する。PR には実行したコマンド、端末条件、検証結果と残件を書く。 [Playwright の端末エミュレーション](https://playwright.dev/docs/emulation)・[Vercel Labs の agent-browser](https://github.com/vercel-labs/agent-browser)
+
+## Material Design 3 の確認
+
+- トップ、ロビー、戦場、結果・年表の順に適用する。各画面の主要操作に適切な強調を与え、ボタン、入力、表面、通知に共通の Material 3 コンポーネントと状態を使う。色の役割は `primary` / `on-primary`、`surface` / `on-surface` などの組で定義する。日本語の本文、見出し、ラベルはタイプスケールへ割り当てる。 [Material 3 の色](https://m3.material.io/styles/color/the-color-system)・[タイポグラフィ](https://m3.material.io/styles/typography/applying-type)
+- 幅の狭い画面でも主要操作へ到達でき、盤面のスクロールと命令選択が干渉しないことを確認する。操作対象には原則として48 CSS px 四方のタッチ領域を確保する。フォーカス表示、キーボード順序、コントラスト、エラーと状態変更の読み上げも検査する。盤面の陣営と選択は、色に加えて形状やラベルで識別できるようにする。 [Material 3 のアクセシビリティ](https://m3.material.io/foundations/designing/overview)
 
 ## 公開前の検証
 
