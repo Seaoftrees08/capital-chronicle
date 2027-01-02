@@ -12,6 +12,10 @@ const glyphs: Record<string, string> = { infantry: '歩', archer: '弓', cavalry
 const terrainLabels = { plain: '平地', mountain: '山地', shallow: '浅瀬', deep: '川' };
 const startingRoom = location.pathname.match(/^\/(?:room|join)\/([A-Z0-9]{12})$/i)?.[1].toUpperCase() ?? '';
 
+function randomRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function api(path: string, payload?: object) {
   const response = await fetch(path, payload ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : undefined);
   const data = await response.json();
@@ -35,6 +39,7 @@ function App() {
   const [connection, setConnection] = useState('');
   const [transfer, setTransfer] = useState('');
   const [history, setHistory] = useState<GameEvent[]>();
+  const [pastMatches, setPastMatches] = useState<NonNullable<RoomView['lastResult']>[]>();
   const [working, setWorking] = useState(false);
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef(new Map<string, string>());
@@ -107,13 +112,13 @@ function App() {
 
   function order(data: object) {
     if (!view?.match) return;
-    const id = crypto.randomUUID();
+    const id = randomRequestId();
     const message = { type: 'command', requestId: id, matchId: view.match.id, epoch: view.match.epoch, order: data };
     if (send(message)) pending.current.set(id, JSON.stringify(message));
   }
 
   function enter(id: string) {
-    setRoom(id); setJoined(true); setView(undefined); setNotice(''); setHistory(undefined);
+    setRoom(id); setJoined(true); setView(undefined); setNotice(''); setHistory(undefined); setPastMatches(undefined);
     localStorage.setItem(`cc.join.${id}`, '1');
     location.hash = '';
     window.history.replaceState(null, '', `/room/${id}`);
@@ -145,15 +150,25 @@ function App() {
     finally { setWorking(false); }
   }
 
-  async function readHistory() {
-    if (!view?.lastResult) return;
-    try { setHistory((await api(`/api/rooms/${room}/history/${view.lastResult.id}`)).events); }
+  async function readHistory(id: string) {
+    try { setHistory((await api(`/api/rooms/${room}/history/${id}`)).events); }
     catch (error) { setNotice((error as Error).message); }
+  }
+
+  async function listHistories() {
+    try { setPastMatches((await api(`/api/rooms/${room}/history`)).entries); }
+    catch (error) { setNotice((error as Error).message); }
+  }
+
+  async function copyInvite() {
+    const url = `${location.origin}/join/${room}`;
+    try { await navigator.clipboard.writeText(url); setNotice('招待URLをコピーしました'); }
+    catch { setNotice(url); }
   }
 
   const player = view?.seats.find(s => s.id === view.self);
   const host = view?.self && view.self === view.host;
-  function home() { setRoom(''); setJoined(false); setView(undefined); setHistory(undefined); setNotice(''); setConnection(''); window.history.replaceState(null, '', '/'); }
+  function home() { setRoom(''); setJoined(false); setView(undefined); setHistory(undefined); setPastMatches(undefined); setNotice(''); setConnection(''); window.history.replaceState(null, '', '/'); }
 
   return <>
     <header className="top"><button className="wordmark" onClick={home}>Capital Chronicle</button><span>{room ? `ルーム ${room}` : ''}</span></header>
@@ -174,7 +189,7 @@ function App() {
         <details><summary>別端末から移行</summary><label>移行コード<input value={transfer} onChange={e => setTransfer(e.target.value)} /></label><button disabled={working || !(room || incoming) || !transfer} onClick={() => void useTransfer()}>この端末に移行</button></details>
       </section>}
       {view && joined && (view.phase === 'lobby' || view.phase === 'countdown') && <section className="lobby">
-        <div className="heading"><h1>ロビー</h1><button onClick={() => void navigator.clipboard.writeText(`${location.origin}/join/${room}`).then(() => setNotice('招待URLをコピーしました'), () => setNotice(`${location.origin}/join/${room}`))}>招待URLをコピー</button></div>
+        <div className="heading"><h1>ロビー</h1><button onClick={() => void copyInvite()}>招待URLをコピー</button></div>
         {view.phase === 'countdown' && <p role="status">開始まで {Math.ceil(view.countDownMs / 1000)} 秒</p>}
         <div className="columns">{sides.map((label, team) => <section className="panel" key={label}><h2>{label}</h2>
           <ul>{view.seats.filter(s => s.team === team && s.connection !== 'left').map(s => <li key={s.id}><div>{s.name}{s.id === view.host && ' · ホスト'}{s.ready && ' · 準備完了'}</div>
@@ -186,7 +201,13 @@ function App() {
       </section>}
       {view && joined && view.phase === 'in_match' && view.match && <Board key={view.match.id} game={view.match} seat={player?.id} team={player?.team} order={order} />}
       {view && joined && host && view.phase === 'in_match' && <label className="check"><input type="checkbox" checked={view.settings.spectators} onChange={e => send({ type: 'spectators', allowed: e.target.checked })} />観戦を許可</label>}
-      {view?.lastResult && ['lobby', 'results', 'closed'].includes(view.phase) && <section className="panel result"><h2>{resultText(view.lastResult)}</h2><div className="actions"><button onClick={() => void readHistory()}>年表を表示</button>{joined && host && view.phase === 'results' && <button className="primary" onClick={() => { setHistory(undefined); send({ type: 'rematch' }); }}>同じルームで再戦</button>}</div>{history && <EventList events={history} />}</section>}
+      {view?.lastResult && ['lobby', 'results', 'closed'].includes(view.phase) && <section className="panel result"><h2>{resultText(view.lastResult)}</h2><div className="actions"><button onClick={() => void readHistory(view.lastResult!.id)}>年表を表示</button>{joined && host && view.phase === 'results' && <button className="primary" onClick={() => { setHistory(undefined); send({ type: 'rematch' }); }}>同じルームで再戦</button>}</div></section>}
+      {room && (!view || view.phase !== 'in_match') && <section className="panel result">
+        <button onClick={() => void listHistories()}>過去の試合を表示</button>
+        {pastMatches?.length === 0 && <p>閲覧可能な年表はありません</p>}
+        {pastMatches?.map(entry => <button key={entry.id} onClick={() => void readHistory(entry.id)}>{new Date((entry.expiresAt ?? 0) - 86_400_000).toLocaleString()} · {resultText(entry)}</button>)}
+        {history && <EventList events={history} />}
+      </section>}
       {joined && player && <details><summary>別端末へ移行</summary><button onClick={() => send({ type: 'transfer' })}>移行コードを発行</button>{transfer && <p className="break">{transfer}</p>}</details>}
     </main>
   </>;
@@ -253,7 +274,7 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
   function choose(id: number) {
     if (!game.cells[id]) return;
     setSelected(id);
-    const targetUnit = game.units.find(u => u.cell === id && u.owner === seat && !u.onboard);
+    const targetUnit = game.units.find(u => u.cell === id && u.owner === seat);
     const targetBuilding = game.facilities.find(f => f.cell === id);
     if (unit && mode) {
       const data = { cell: id, unit: unit.id, facility: targetBuilding?.id };

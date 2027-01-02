@@ -24,12 +24,29 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   await expect(b.getByRole('button', { name: '試合開始' })).toHaveCount(0);
   await a.getByRole('listitem').filter({ hasText: '朱 B' }).getByRole('button', { name: 'チーム変更' }).click();
   await expect(b.locator('.columns > section').nth(1)).toContainText('朱 B');
+  await a.getByLabel('シーズン秒数').fill('12');
+  await a.getByLabel('シーズン秒数').blur();
+  await expect(a.getByLabel('シーズン秒数')).toHaveValue('12');
   await a.getByRole('button', { name: '準備完了', exact: true }).click();
   await b.getByRole('button', { name: '準備完了', exact: true }).tap();
   await expect(a.getByRole('listitem').filter({ hasText: '朱 B' })).toContainText('準備完了');
   await a.getByRole('button', { name: '試合開始' }).click();
   await expect(a.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
   await expect(b.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
+  const board = b.getByRole('img', { name: '戦場の盤面' });
+  async function tapCell(column: number, row: number) {
+    const bounds = (await board.boundingBox())!;
+    await board.tap({ position: { x: (column + 0.5) * bounds.width / 19, y: (row + 0.5) * bounds.height / 15 } });
+  }
+  await board.evaluate(canvas => { canvas.parentElement!.scrollLeft = canvas.scrollWidth; });
+  await tapCell(15, 6);
+  await b.getByRole('button', { name: '兵舎を研究', exact: true }).tap();
+  await board.evaluate(canvas => { canvas.parentElement!.scrollLeft = canvas.scrollWidth; });
+  await tapCell(14, 6);
+  await expect(b.getByRole('button', { name: '兵舎を建設', exact: true })).toBeVisible({ timeout: 10_000 });
+  await b.getByRole('button', { name: '兵舎を建設', exact: true }).tap();
+  await b.getByText('味方の支出・試合履歴', { exact: true }).tap();
+  await expect(b.getByText('建設 · 兵舎', { exact: false })).toBeVisible();
   await b.reload();
   await expect(b.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
   await b.getByRole('button', { name: '降参に賛成' }).tap();

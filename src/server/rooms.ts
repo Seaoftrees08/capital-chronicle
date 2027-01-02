@@ -4,7 +4,7 @@ import type { WebSocket } from 'ws';
 import type { RoomView, Seat, TeamId } from '../shared/model.js';
 import { roomDelta } from '../shared/sync.js';
 import { Match, TICK_MS, type Order } from './game.js';
-import { owns, type Archive, type RoomRecord, type RoomSeat, type Store } from './store.js';
+import { owns, RoomLimit, type Archive, type RoomRecord, type RoomSeat, type Store } from './store.js';
 
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 export const secret = () => randomBytes(32).toString('base64url');
@@ -49,8 +49,20 @@ export class Rooms {
     for (const runtime of this.running.values()) for (const link of runtime.links.values()) link.ws.terminate();
   }
 
-  releaseReady() {
-    return !this.config.accepting() && [...this.running.values()].every(r => !['countdown', 'in_match'].includes(r.room.phase));
+  async releaseReady() {
+    if (this.config.accepting()) return false;
+    const open = await this.store.openRooms();
+    await this.recoverIdle(open);
+    return (await this.store.openRooms()).every(room => !['countdown', 'in_match'].includes(room.phase)
+      && !room.seats.some(seat => !seat.ai && seat.connection !== 'left' && seat.deadline !== undefined));
+  }
+
+  private async recoverIdle(open: RoomRecord[]) {
+    for (const room of open) {
+      if (room.leaseUntil > Date.now() || this.running.has(room.id)) continue;
+      try { await this.obtain(room.id); }
+      catch (error) { if (!(error instanceof RoomError) || ![410, 503].includes(error.status)) throw error; }
+    }
   }
 
   private sequential<T>(id: string, run: () => Promise<T>): Promise<T> {
@@ -95,11 +107,16 @@ export class Rooms {
     const host = this.makeSeat(name, 0, token);
     const started = performance.now();
     const room = await this.store.mutate(id, (old, now) => {
+      if (!this.config.accepting()) throw new RoomError('新規ルームの受付を停止しています', 503);
       if (old) throw new RoomError('もう一度ルームを作ってください', 409);
       const record: RoomRecord = { id, phase: 'lobby', host: host.id, revision: 1,
         settings: { seasonSeconds: Math.max(this.config.minSeason, Math.min(90, this.config.maxSeason)), spectators: false },
         seats: [host], spectators: [], owner: this.instance, epoch: 1, leaseUntil: now + this.config.leaseMs };
-      return [record, record];
+      return [record, record] as const;
+    }, this.config.maxRooms).catch(async error => {
+      if (!(error instanceof RoomLimit)) throw error;
+      await this.recoverIdle(await this.store.openRooms());
+      throw new RoomError('新規ルームの受付を停止しています', 503);
     });
     this.running.set(id, this.runtime(room, started));
     return { id, token };
@@ -129,7 +146,7 @@ export class Rooms {
               || room.seats.filter(s => s.connection !== 'left').length >= 12) throw new RoomError('ルームは満席か開始準備中です', 409);
           if (room.seats.some(s => s.connection !== 'left' && s.name.toLowerCase() === name.toLowerCase())) throw new RoomError('その表示名は使われています', 409);
           const human0 = room.seats.filter(s => s.team === 0 && s.connection !== 'left').length;
-          room.seats = room.seats.filter(s => s.connection !== 'left');
+          room.seats = room.seats.filter(s => !s.ai || s.connection !== 'left');
           room.seats.push(this.makeSeat(name, human0 < 6 ? 0 : 1, token));
         }
       });
@@ -157,11 +174,24 @@ export class Rooms {
         seat.generation++;
         seat.connection = 'grace';
         seat.deadline = Date.now() + this.config.graceMs;
+        if (seat.id === room.host) room.hostMissingSince = Date.now();
+        if (room.phase === 'countdown') this.backToLobby(room);
       });
       const old = runtime.links.get(identity!);
       if (old && runtime.room.seats.find(s => s.id === identity)?.generation !== old.generation) old.ws.close(4001, 'session replaced');
+      this.pause(runtime);
+      this.broadcast(runtime);
       return { id, token: newToken };
     });
+  }
+
+  async histories(roomId: string, token: string) {
+    this.validateRoom(roomId);
+    const room = await this.store.room(roomId);
+    if (!room) throw new RoomError('ルームが見つかりません', 404);
+    const member = this.member(room, token, true);
+    return (room.history ?? []).filter(entry => entry.expiresAt > Date.now() && entry.readers.includes(member.id))
+      .map(({ id, result, expiresAt }) => ({ id, result, expiresAt })).reverse();
   }
 
   async history(roomId: string, matchId: string, token: string): Promise<Archive> {
@@ -206,10 +236,17 @@ export class Rooms {
         else { seat.connection = 'grace'; seat.deadline = now + this.config.graceMs; }
       }
       if (playing) {
-        room.notice = { id: room.activeMatch ?? randomUUID(), text: 'サーバーの再起動により試合を中断しました。同じルームから再戦できます。' };
+        room.notice = { id: room.activeMatch ?? randomUUID(), reason: 'server_restart', endedAt: now,
+          text: 'サーバーの再起動により試合を中断しました。同じルームから再戦できます。' };
         room.phase = 'lobby';
         delete room.activeMatch; delete room.startAt;
         for (const s of room.seats) s.ready = s.ai;
+      }
+      if (room.seats.some(seat => seat.id === room.host && seat.connection === 'left')) {
+        room.host = null;
+        delete room.hostMissingSince;
+      } else if (room.host && room.seats.some(seat => seat.id === room.host && seat.connection === 'grace')) {
+        room.hostMissingSince ??= now;
       }
       if (!room.seats.some(s => !s.ai && s.connection !== 'left')) {
         room.phase = 'closed'; room.closedReason = '復帰猶予が終了しました';
@@ -251,6 +288,7 @@ export class Rooms {
     const runtime = await this.obtain(id);
     return this.sequential(id, async () => {
       await this.expire(runtime, Date.now());
+      if (ws.readyState !== 1) return;
       if (runtime.room.phase === 'closed') throw new RoomError('ルームは閉鎖されました', 410);
       const member = this.member(runtime.room, token);
       let generation = 0;
@@ -283,7 +321,7 @@ export class Rooms {
         });
       });
       ws.on('close', () => { void this.sequential(id, () => this.disconnect(runtime, link)).catch(() => this.stop(runtime)); });
-      ws.on('error', () => ws.terminate());
+      if (ws.readyState !== 1) { await this.disconnect(runtime, link); return; }
       this.broadcast(runtime);
     });
   }
@@ -469,7 +507,10 @@ export class Rooms {
       const full = runtime.results.size >= 120_000;
       const error = prior ? prior.order === fingerprint ? prior.error : '同一の要求IDに異なる命令が指定されました'
         : full ? '試合の入力上限に達しました' : game.order(seat, item.order);
-      if (!prior && !full) runtime.results.set(key, { order: fingerprint, error });
+      if (!prior && !full) {
+        runtime.results.set(key, { order: fingerprint, error });
+        if (error) game.rejectedSpending(seat, item.order, error);
+      }
       this.send(item.link, { type: 'ack', requestId: item.id, error });
     }
   }
@@ -489,7 +530,11 @@ export class Rooms {
     if (runtime.room.phase === 'closed') return;
     const room = runtime.room;
     if (room.phase === 'countdown' && (room.startAt ?? Infinity) <= now) {
-      await this.update(runtime, record => { record.phase = 'in_match'; delete record.startAt; });
+      await this.update(runtime, record => {
+        if (record.seats.some(seat => !seat.ai && seat.connection !== 'left' && (!seat.ready || seat.connection !== 'connected'))) this.backToLobby(record);
+        else { record.phase = 'in_match'; delete record.startAt; }
+      });
+      if (runtime.room.phase !== 'in_match') { this.broadcast(runtime); return; }
       runtime.game = new Match(room.activeMatch!, room.epoch, room.seats.filter(s => s.connection !== 'left'), room.settings.seasonSeconds, randomBytes(4).readUInt32LE());
     }
     const game = runtime.game;

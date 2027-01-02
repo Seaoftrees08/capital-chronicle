@@ -7,5 +7,8 @@ var
 .env*
 *.pem
 gh_auth.ps1
+.gh_auth
+*-debug.log
+gha-creds-*.json
 playwright-report
 test-results

@@ -35,7 +35,7 @@ export interface Unit {
   id: number; owner: string; team: TeamId; kind: UnitKind; cell: number; hp: number;
   next: number; fireAt: number; barracks?: number; expiresAt?: number; reserve?: boolean;
   destination?: number; attack?: number; retreat?: boolean; formation?: boolean;
-  dismounted?: boolean; gear?: 'spear' | 'crossbow'; onboard?: number; work?: number; staggered?: boolean;
+  dismounted?: boolean; gear?: 'spear' | 'crossbow'; onboard?: number; landing?: number; work?: number; staggered?: boolean;
 }
 export interface Team {
   funds: number; debtUsed: boolean; rescueUsed: boolean; age: number; research: string[];

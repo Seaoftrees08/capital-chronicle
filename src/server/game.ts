@@ -335,9 +335,10 @@ export class Match {
         if (!u || !cell || (u.onboard && command.kind !== 'move')) return '部隊と目的地を選択してください';
         if (u.onboard) {
           const boat = this.facilities.find(f => f.id === u.onboard);
-          if (!boat || !this.water(cell.id) || this.facilities.some(f => f.cell === cell.id && f.id !== boat.id)
-              || !this.waterConnected(boat.cell, cell.id)) return '船はつながった川セルに移動できます';
-          boat.cell = cell.id; u.cell = cell.id; return;
+          if (!boat || !this.water(cell.id)) return '船はつながった川セルに移動できます';
+          delete u.landing;
+          u.destination = cell.id;
+          return;
         }
         if (command.kind !== 'attack' && !this.canEnter(u, cell.id)) return 'この部隊は目的地に入れません';
         this.finishWork(u);
@@ -346,7 +347,7 @@ export class Match {
         return;
       case 'stop':
         if (!u) return '自分の部隊を選んでください';
-        this.finishWork(u); delete u.destination; delete u.attack; u.retreat = false; return;
+        this.finishWork(u); delete u.destination; delete u.attack; delete u.landing; u.retreat = false; return;
       case 'disband':
         if (!u) return '自分の部隊を選んでください';
         this.removeUnit(u); return;
@@ -362,19 +363,15 @@ export class Match {
         this.finishWork(u); u.onboard = f.id; f.boatUnit = u.id; u.cell = f.cell;
         delete u.destination; delete u.attack; return;
       case 'land':
-        if (!u?.onboard || !cell || this.water(cell.id) || this.distance(u.cell, cell.id) !== 1
-            || !this.canEnter(u, cell.id) || this.units.some(x => x.cell === cell.id) || this.cities.some(c => c.cell === cell.id && c.team !== seat.team && c.hp > 0)) return '空いている岸を選んでください';
-        { const boat = this.facilities.find(f => f.id === u.onboard); if (boat) delete boat.boatUnit; }
-        delete u.onboard; u.cell = cell.id; return;
+        if (!u?.onboard || !cell || this.water(cell.id) || this.distance(u.cell, cell.id) !== 1) return '隣接する岸を選んでください';
+        delete u.destination;
+        u.landing = cell.id;
+        return;
       case 'recon':
         if (!city || !cell || !this.has(seat.team, '航空偵察') || (team.recon?.until ?? 0) > this.tick) return '航空偵察はまだ使えません';
         team.recon = { cell: cell.id, until: this.tick + this.seasonTicks / 4 }; return;
       default: return '未対応の命令';
     }
-  }
-
-  private waterConnected(from: number, to: number) {
-    return this.path(from, id => id === to, id => this.water(id)) !== undefined;
   }
 
   private path(from: number, goal: (cell: number) => boolean, enter: (cell: number) => boolean): number | undefined {
@@ -436,6 +433,22 @@ export class Match {
                && wants.get(next) === 1 && wants.get(unit.cell) === 1) {
         const old = unit.cell;
         move(unit, next); move(other, old); occupied.set(next, unit); occupied.set(old, other);
+      }
+    }
+    for (const unit of this.units) {
+      if (!unit.onboard || unit.next > this.tick) continue;
+      const boat = this.facilities.find(f => f.id === unit.onboard);
+      if (!boat) continue;
+      const shore = unit.landing;
+      if (shore !== undefined && !occupied.has(shore) && this.canEnter(unit, shore)
+          && !this.cities.some(city => city.cell === shore && city.team !== unit.team && city.hp > 0)) {
+        delete boat.boatUnit; delete unit.onboard; delete unit.landing;
+        move(unit, shore); occupied.set(shore, unit);
+      } else if (unit.destination !== undefined) {
+        const next = this.path(unit.cell, cell => cell === unit.destination,
+          cell => this.water(cell) && !occupied.has(cell) && !this.facilities.some(f => f.cell === cell));
+        if (next === unit.cell) delete unit.destination;
+        else if (next !== undefined) { boat.cell = next; move(unit, next); }
       }
     }
     return moved;
@@ -611,13 +624,23 @@ export class Match {
     return { id: this.id, epoch: this.epoch, tick: this.tick, season: this.season, seasonTicks: this.seasonTicks,
       paused: this.paused, width: WIDTH, height: HEIGHT, cells,
       cities: this.cities.filter(c => spectator || c.team === team || sight.has(c.cell)),
-      facilities: facilities.map(f => f.team === team || spectator ? f : { ...f, worker: undefined, boatUnit: undefined }),
-      units: visibleUnits.map(u => u.team === team || spectator ? u : { ...u, destination: undefined, attack: undefined, next: 0, fireAt: 0 }),
+      facilities: facilities.map(f => f.team === team ? f : { id: f.id, owner: f.owner, team: f.team, kind: f.kind,
+        cell: f.cell, hp: f.hp, readyAt: this.ready(f) ? 0 : Number.MAX_SAFE_INTEGER }),
+      units: visibleUnits.map(u => u.team === team ? u : { id: u.id, owner: u.owner, team: u.team, kind: u.kind,
+        cell: u.cell, hp: u.hp, next: 0, fireAt: 0 }),
       teams: this.teams.map((t, index) => index === team ? t : null),
       jobs: this.jobs.filter(j => j.team === team),
       votes: this.cities.filter(city => city.team === team && this.votes.has(city.seat)).map(city => city.seat), result: this.result,
       seen: team === null ? [] : [...this.lastSeen[team]].filter(([cell, expiry]) => expiry > this.season && !sight.has(cell)).map(([cell]) => cell),
       events: this.events.filter(e => this.result || e.team === team).slice(-35) };
+  }
+
+  rejectedSpending(seat: Seat, order: Order, error: string) {
+    if (!['build', 'enlist', 'research', 'switch'].includes(order.kind)) return;
+    const name = order.name ?? '';
+    const label = Object.hasOwn(works, name) ? FACILITIES[name as FacilityKind]
+      : Object.hasOwn(UNITS, name) ? UNITS[name as UnitKind] : TECHNOLOGIES.some(tech => tech.name === name) ? name : '発注';
+    this.log('rejected', `${seat.name} · ${label} · ${error}`, seat.id, seat.team);
   }
 
   ai(seat: Seat): Order | undefined {

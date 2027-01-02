@@ -20,7 +20,7 @@ const store = process.env.CC_STORE === 'firestore' ? new FirestoreStore(project!
 const rooms = new Rooms(store, {
   accepting: () => process.env.CC_ACCEPT_MATCHES !== 'false'
     && (!publicMode || Number.isFinite(Date.parse(process.env.CC_OPEN_UNTIL ?? '')) && Date.parse(process.env.CC_OPEN_UNTIL!) > Date.now()),
-  maxRooms: publicMode ? 1 : 20,
+  maxRooms: publicMode ? 1 : testMode ? Number(process.env.CC_TEST_MAX_ROOMS ?? 20) : 20,
   graceMs: testMode ? Number(process.env.CC_TEST_GRACE_MS ?? 7000) : 300_000,
   leaseMs: testMode ? Number(process.env.CC_TEST_LEASE_MS ?? 3500) : 30_000,
   minSeason: testMode ? 1 : 60, maxSeason: 120,
@@ -85,7 +85,14 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { status: 'ok' });
-    if (req.method === 'GET' && url.pathname === '/api/release-status') return json(res, rooms.releaseReady() ? 200 : 409, { ready: rooms.releaseReady() });
+    if (req.method === 'GET' && url.pathname === '/api/release-status') {
+      const ready = await rooms.releaseReady();
+      return json(res, ready ? 200 : 409, { ready });
+    }
+    const histories = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{12})\/history$/);
+    if (req.method === 'GET' && histories) {
+      return json(res, 200, { entries: await rooms.histories(histories[1], token(req, histories[1])) });
+    }
     const history = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{12})\/history\/([a-f0-9-]+)$/);
     if (req.method === 'GET' && history) {
       const data = await rooms.history(history[1], history[2], token(req, history[1]));
@@ -130,6 +137,7 @@ server.on('upgrade', (req, socket, head) => {
   if (!match || !validOrigin(req)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
   try { limit(req); } catch { socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n'); return; }
   wsServer.handleUpgrade(req, socket, head, ws => {
+    ws.on('error', () => ws.terminate());
     void rooms.attach(match[1], token(req, match[1]), ws).catch(error => {
       if (ws.readyState !== 1) return;
       ws.send(JSON.stringify({ type: 'error', message: error instanceof RoomError ? error.message : '試合サーバーへの接続に失敗しました' }));

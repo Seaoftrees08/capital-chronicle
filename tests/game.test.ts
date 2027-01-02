@@ -104,6 +104,60 @@ describe('M1 match', () => {
     expect(game.events.some(e => e.kind === 'capital' && e.team === 1)).toBe(true);
   });
 
+  it('discovers a moving boat only from the shore and waits for an occupied landing cell', () => {
+    const seats = players();
+    const game = new Match('boat', 1, seats, 10, 7);
+    const water = 7 * WIDTH + 9;
+    const shore = water - 1;
+    const passenger = game.units[0];
+    passenger.kind = 'engineer';
+    passenger.cell = shore;
+    game.cells[shore].team = 0;
+    game.teams[0].research.push('船');
+    expect(game.order(seats[0], { kind: 'build', name: 'boat', unit: passenger.id, cell: water })).toBeUndefined();
+    advance(game, seats, 65);
+    const boat = game.facilities.find(facility => facility.kind === 'boat')!;
+    const scout = game.units[1];
+    expect(game.view(1).facilities.some(facility => facility.id === boat.id)).toBe(false);
+    scout.cell = water + 1;
+    expect(game.view(1).facilities.some(facility => facility.id === boat.id)).toBe(true);
+    expect(game.order(seats[0], { kind: 'board', unit: passenger.id, facility: boat.id })).toBeUndefined();
+    expect(game.order(seats[0], { kind: 'land', unit: passenger.id, cell: scout.cell })).toBeUndefined();
+    advance(game, seats, 1);
+    expect(passenger.onboard).toBe(boat.id);
+    const destination = water + 2 * WIDTH;
+    expect(game.order(seats[0], { kind: 'move', unit: passenger.id, cell: destination })).toBeUndefined();
+    advance(game, seats, 1);
+    expect(boat.cell).toBe(water + WIDTH);
+    scout.cell = destination + 1;
+    advance(game, seats, 30);
+    expect(boat.cell).toBe(destination);
+    expect(game.order(seats[0], { kind: 'land', unit: passenger.id, cell: scout.cell })).toBeUndefined();
+    advance(game, seats, 8);
+    expect(passenger.onboard).toBe(boat.id);
+    scout.cell += 1;
+    advance(game, seats, 1);
+    expect(passenger.cell).toBe(destination + 1);
+    expect(passenger.onboard).toBeUndefined();
+  });
+
+  it('uses the ordinary rules to research, enlist, and advance a rule-based opponent', () => {
+    const seats = players();
+    const cpu = seats[1];
+    cpu.ai = true;
+    const game = new Match('cpu', 1, seats, 25, 4);
+    for (let tick = 0; tick < 1800 && !game.result; tick++) {
+      if (tick % 20 === 0) {
+        const order = game.ai(cpu);
+        if (order) game.order(cpu, order);
+      }
+      game.step(seats);
+    }
+    expect(game.teams[1].research).toContain('兵舎');
+    expect(game.events.some(event => event.team === 1 && event.kind === 'enlist')).toBe(true);
+    expect(game.units.some(unit => unit.team === 1 && unit.cell % WIDTH < 9) || game.result?.winner === 1).toBe(true);
+  });
+
   it('keeps researched branches and visible snapshot changes deterministic', () => {
     const seats = players(); const game = new Match('game', 1, seats, 60, 3);
     expect(TECHNOLOGIES).toHaveLength(52);

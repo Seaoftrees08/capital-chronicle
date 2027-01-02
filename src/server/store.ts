@@ -14,7 +14,8 @@ export interface RoomRecord {
   owner: string; epoch: number; leaseUntil: number;
   activeMatch?: string; startAt?: number; hostMissingSince?: number; closedReason?: string;
   lastResult?: { id: string; result: GameResult; expiresAt?: number };
-  notice?: { id: string; text: string };
+  notice?: { id: string; text: string; reason: 'server_restart'; endedAt: number };
+  history?: { id: string; result: GameResult; readers: string[]; expiresAt: number }[];
 }
 export interface Archive {
   id: string; roomId: string; readers: string[]; expiresAt: number; result: GameResult; events: GameEvent[];
@@ -22,9 +23,21 @@ export interface Archive {
 
 export interface Store {
   room(id: string): Promise<RoomRecord | undefined>;
-  mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T]): Promise<T>;
+  openRooms(): Promise<RoomRecord[]>;
+  mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T], createMax?: number): Promise<T>;
   save(archive: Archive, owner: string, epoch: number): Promise<void>;
   archive(roomId: string, id: string): Promise<Archive | undefined>;
+}
+
+export class RoomLimit extends Error {}
+
+function complete(room: RoomRecord, archive: Archive) {
+  const entry = { id: archive.id, result: archive.result, expiresAt: archive.expiresAt };
+  room.lastResult = entry;
+  room.history = [...(room.history ?? []).filter(record => record.expiresAt > Date.now()), { ...entry, readers: archive.readers }];
+  room.phase = 'results';
+  delete room.activeMatch;
+  room.revision++;
 }
 
 export function owns(room: RoomRecord | undefined, id: string, epoch: number, now: number): room is RoomRecord {
@@ -58,8 +71,10 @@ export class FileStore implements Store {
   }
 
   async room(id: string) { await this.queue; return (await this.read()).rooms[id]; }
-  mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T]) {
+  async openRooms() { await this.queue; return Object.values((await this.read()).rooms).filter(room => room.phase !== 'closed'); }
+  mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T], createMax?: number) {
     return this.update(data => {
+      if (createMax !== undefined && Object.values(data.rooms).filter(room => room.phase !== 'closed').length >= createMax) throw new RoomLimit();
       const [room, value] = fn(data.rooms[id], Date.now());
       if (room) data.rooms[id] = room;
       return value;
@@ -70,10 +85,7 @@ export class FileStore implements Store {
       const room = data.rooms[archive.roomId];
       if (!owns(room, owner, epoch, Date.now()) || room.activeMatch !== archive.id) throw new Error('Lease ownership expired');
       data.archives[`${archive.roomId}/${archive.id}`] = archive;
-      room.lastResult = { id: archive.id, result: archive.result, expiresAt: archive.expiresAt };
-      room.phase = 'results';
-      delete room.activeMatch;
-      room.revision++;
+      complete(room, archive);
     });
   }
   async archive(roomId: string, id: string) { await this.queue; return (await this.read()).archives[`${roomId}/${id}`]; }
@@ -87,13 +99,22 @@ export class FirestoreStore implements Store {
     this.db.settings({ ignoreUndefinedProperties: true });
   }
 
-  private ref(id: string) { return this.db.collection('games').doc('capital-chronicle').collection('rooms').doc(id); }
+  private get game() { return this.db.collection('games').doc('capital-chronicle'); }
+  private get open() { return this.game.collection('rooms').where('phase', '!=', 'closed'); }
+  private ref(id: string) { return this.game.collection('rooms').doc(id); }
   async room(id: string) { return (await this.ref(id).get()).data() as RoomRecord | undefined; }
+  async openRooms() { return (await this.open.get()).docs.map(doc => doc.data() as RoomRecord); }
 
-  async mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T]) {
+  async mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T], createMax?: number) {
     const ref = this.ref(id);
     return this.db.runTransaction(async tx => {
       const snapshot = await tx.get(ref);
+      if (createMax !== undefined) {
+        const gate = await tx.get(this.game);
+        const open = await tx.get(this.open.limit(createMax));
+        if (open.size >= createMax) throw new RoomLimit();
+        tx.set(this.game, { roomAllocation: Number(gate.get('roomAllocation') ?? 0) + 1 }, { merge: true });
+      }
       const [room, value] = fn(snapshot.data() as RoomRecord | undefined, snapshot.readTime.toMillis());
       if (room) tx.set(ref, room);
       return value;
@@ -111,7 +132,7 @@ export class FirestoreStore implements Store {
         const snapshot = await tx.get(ref);
         const room = snapshot.data() as RoomRecord | undefined;
         if (!owns(room, owner, epoch, snapshot.readTime.toMillis()) || room.activeMatch !== archive.id) throw new Error('Lease ownership expired');
-        tx.set(resultRef.collection('timeline').doc(String(index)), { index, events: chunk, expiresAt: new Date(archive.expiresAt) });
+        tx.set(resultRef.collection('timeline').doc(String(index)), { index, events: chunk, deleteAt: new Date(archive.expiresAt) });
       });
     }
     await this.db.runTransaction(async tx => {
@@ -119,10 +140,7 @@ export class FirestoreStore implements Store {
       const room = snapshot.data() as RoomRecord | undefined;
       if (!owns(room, owner, epoch, snapshot.readTime.toMillis()) || room.activeMatch !== archive.id) throw new Error('Lease ownership expired');
       tx.set(resultRef, { ...metadata, deleteAt: new Date(archive.expiresAt), chunkCount: chunks.length });
-      room.lastResult = { id: archive.id, result: archive.result, expiresAt: archive.expiresAt };
-      room.phase = 'results';
-      delete room.activeMatch;
-      room.revision++;
+      complete(room, archive);
       tx.set(ref, room);
     });
   }
