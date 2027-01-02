@@ -75,6 +75,37 @@ function connect(base: string, id: string, cookie: string) {
 
 const viewOf = (message: Record<string, unknown>) => message.type === 'snapshot' ? message.view as RoomView : undefined;
 
+test.each([3, 6])('starts a %i-human cooperative room against the same number of AI seats', async humanCount => {
+  directory = await mkdtemp(join(tmpdir(), 'capital-chronicle-'));
+  const host = await server();
+  const created = await post(`${host.url}/api/rooms`, { name: 'Host' });
+  const { roomId } = await created.json();
+  const cookieOf = (response: Response) => response.headers.get('set-cookie')!.split(';')[0];
+  const links = [connect(host.url, roomId, cookieOf(created))];
+  const joinUrl = `${host.url}/api/rooms/${roomId}/join`;
+  for (let index = 1; index < humanCount; index++) {
+    const joined = await post(joinUrl, { name: `Player ${index}` });
+    expect(joined.status).toBe(200);
+    links.push(connect(host.url, roomId, cookieOf(joined)));
+  }
+  if (humanCount === 6) expect((await post(joinUrl, { name: 'Excess player' })).status).toBe(409);
+  await Promise.all(links.map(async player => {
+    await player.find(message => viewOf(message)?.phase === 'lobby');
+    player.send({ type: 'ready', ready: true });
+  }));
+  await expect.poll(async () => {
+    links[0].send({ type: 'sync' });
+    const lobby = viewOf(await links[0].find(message => viewOf(message)?.seats.length === humanCount));
+    return lobby?.seats.every(seat => seat.ready);
+  }).toBe(true);
+  links[0].send({ type: 'start' });
+  await expect.poll(async () => {
+    links[0].send({ type: 'sync' });
+    const view = viewOf(await links[0].find(message => !!viewOf(message)));
+    return view?.phase === 'in_match' ? view.seats.filter(seat => seat.ai && seat.team === 1).length : 0;
+  }, { timeout: 6500 }).toBe(humanCount);
+}, 24_000);
+
 test('rotates a seat credential, aborts only the live match after a process kill, and preserves the prior yearbook', async () => {
   directory = await mkdtemp(join(tmpdir(), 'capital-chronicle-'));
   const config = { GOOGLE_CLOUD_PROJECT: `demo-cc-${randomBytes(4).toString('hex')}` };
@@ -114,11 +145,20 @@ test('rotates a seat credential, aborts only the live match after a process kill
   link.send({ type: 'start' });
   await link.find(message => message.type === 'error' && String(message.message).includes('両陣営'));
   link.send({ type: 'format', cooperative: true });
+  link.send({ type: 'spectators', allowed: true });
   link.send({ type: 'ready', ready: true });
   link.send({ type: 'start' });
   const first = (await phase('in_match')).match!;
+  const spectatorJoin = await post(`${host.url}/api/rooms/${roomId}/join`, { name: 'Watcher' });
+  expect(spectatorJoin.status).toBe(200);
+  const spectatorCookie = spectatorJoin.headers.get('set-cookie')!.split(';')[0];
+  const spectator = connect(host.url, roomId, spectatorCookie);
+  expect(viewOf(await spectator.find(message => !!viewOf(message)))?.spectator).toBe(true);
   link.send({ type: 'command', matchId: first.id, epoch: first.epoch, requestId: 'surrender', order: { kind: 'surrender', desired: true } });
-  await phase('results');
+  expect((await phase('results')).match).toBeUndefined();
+  spectator.send({ type: 'sync' });
+  expect(viewOf(await spectator.find(message => viewOf(message)?.phase === 'results'))?.match).toBeUndefined();
+  expect((await post(`${host.url}/api/rooms/${roomId}/join`, { name: 'Late spectator' })).status).toBe(409);
   link.send({ type: 'rematch' });
   await phase('lobby');
   link.send({ type: 'ready', ready: true });
@@ -144,6 +184,7 @@ test('rotates a seat credential, aborts only the live match after a process kill
   expect(history.status).toBe(200);
   expect((await history.json()).result.winner).toBe(1);
   expect((await fetch(historyUrl)).status).toBe(401);
+  expect((await fetch(historyUrl, { headers: { Cookie: spectatorCookie } })).status).toBe(200);
   const listed = await fetch(`${host.url}/api/rooms/${roomId}/history`, { headers: { Cookie: cookie } });
   expect((await listed.json()).entries.map((entry: { id: string }) => entry.id)).toEqual([first.id]);
 }, 30_000);

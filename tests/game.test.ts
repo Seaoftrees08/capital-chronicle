@@ -158,6 +158,17 @@ describe('M1 match', () => {
     expect(game.units.some(unit => unit.team === 1 && unit.cell % WIDTH < 9) || game.result?.winner === 1).toBe(true);
   });
 
+  it('replans a large AI team’s first research when its treasury is below the actual cost', () => {
+    const seats = players(1, 6);
+    const cpu = seats[1];
+    cpu.ai = true;
+    const game = new Match('cpu-cost', 1, seats, 60, 5);
+    game.teams[1].funds = 7;
+    expect(game.ai(cpu)?.kind).toBe('move');
+    game.teams[1].funds = 8;
+    expect(game.ai(cpu)).toMatchObject({ kind: 'research', name: '兵舎' });
+  });
+
   it('keeps researched branches and visible snapshot changes deterministic', () => {
     const seats = players(); const game = new Match('game', 1, seats, 60, 3);
     expect(TECHNOLOGIES).toHaveLength(52);

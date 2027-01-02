@@ -26,7 +26,7 @@ export interface Store {
   room(id: string): Promise<RoomRecord | undefined>;
   openRooms(): Promise<RoomRecord[]>;
   mutate<T>(id: string, fn: (room: RoomRecord | undefined, now: number) => [RoomRecord | undefined, T], createMax?: number): Promise<T>;
-  save(archive: Archive, owner: string, epoch: number): Promise<void>;
+  save(archive: Archive, owner: string, epoch: number, keepOwner: () => Promise<void>): Promise<void>;
   archive(roomId: string, id: string): Promise<Archive | undefined>;
 }
 
@@ -81,7 +81,8 @@ export class FileStore implements Store {
       return value;
     });
   }
-  async save(archive: Archive, owner: string, epoch: number) {
+  async save(archive: Archive, owner: string, epoch: number, keepOwner: () => Promise<void>) {
+    await keepOwner();
     await this.update(data => {
       const room = data.rooms[archive.roomId];
       if (!owns(room, owner, epoch, Date.now()) || room.activeMatch !== archive.id) throw new Error('Lease ownership expired');
@@ -122,13 +123,14 @@ export class FirestoreStore implements Store {
     });
   }
 
-  async save(archive: Archive, owner: string, epoch: number) {
+  async save(archive: Archive, owner: string, epoch: number, keepOwner: () => Promise<void>) {
     const ref = this.ref(archive.roomId);
     const resultRef = ref.collection('matches').doc(archive.id);
     const { events, ...metadata } = archive;
     const chunks = Array.from({ length: Math.ceil(events.length / 100) }, (_, index) => events.slice(index * 100, (index + 1) * 100));
     // The result document is the completion marker. Partial chunks are not readable through the API.
     for (const [index, chunk] of chunks.entries()) {
+      await keepOwner();
       await this.db.runTransaction(async tx => {
         const snapshot = await tx.get(ref);
         const room = snapshot.data() as RoomRecord | undefined;
@@ -136,6 +138,7 @@ export class FirestoreStore implements Store {
         tx.set(resultRef.collection('timeline').doc(String(index)), { index, events: chunk, deleteAt: new Date(archive.expiresAt) });
       });
     }
+    await keepOwner();
     await this.db.runTransaction(async tx => {
       const snapshot = await tx.get(ref);
       const room = snapshot.data() as RoomRecord | undefined;

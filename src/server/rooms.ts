@@ -21,7 +21,7 @@ interface Link extends Member { ws: WebSocket; generation: number; lastPong: num
 interface Pending { link: Link; matchId: string; epoch: number; id: string; order: Order }
 interface Runtime {
   room: RoomRecord; stopAt: number; renewAt: number; links: Map<string, Link>;
-  game?: Match; pending: Pending[]; results: Map<string, { order: string; error?: string }>;
+  game?: Match; pending: Pending[]; results: Map<string, { order: string; error?: string }>; ticking?: boolean;
 }
 type JSONData = Record<string, unknown>;
 
@@ -35,7 +35,6 @@ export class Rooms {
   private readonly loading = new Map<string, Promise<Runtime>>();
   private readonly changes = new Map<string, Promise<unknown>>();
   private readonly timer: NodeJS.Timeout;
-  private ticking = false;
 
   constructor(private readonly store: Store, private readonly config: {
     accepting: () => boolean; maxRooms: number; graceMs: number; leaseMs: number; minSeason: number; maxSeason: number;
@@ -141,7 +140,7 @@ export class Rooms {
       await this.update(runtime, room => {
         if (room.phase === 'closed') throw new RoomError('このルームは閉鎖されました', 410);
         if (!this.config.accepting()) throw new RoomError('現在は新規参加の受付を停止しています', 503);
-        if (room.phase === 'in_match' || room.phase === 'results') {
+        if (room.phase === 'in_match') {
           if (!room.settings.spectators || room.spectators.filter(s => s.allowed).length >= 8) throw new RoomError('現在は観戦できません', 403);
           const former = room.spectators.find(watcher => watcher.id === retained?.id);
           if (former) former.allowed = true;
@@ -348,7 +347,7 @@ export class Rooms {
         link.ws.close(4003, 'access revoked'); continue;
       }
       const key = link.spectator ? 'watch' : String(seat!.team);
-      if (runtime.game && !views.has(key)) views.set(key, runtime.game.view(seat?.team ?? null, link.spectator));
+      if (room.phase === 'in_match' && runtime.game && !views.has(key)) views.set(key, runtime.game.view(seat?.team ?? null, link.spectator));
       const view: RoomView = { id: room.id, phase: room.phase, settings: room.settings, host: room.host,
         countDownMs: Math.max(0, (room.startAt ?? Date.now()) - Date.now()), self: seat?.id ?? null,
         spectator: link.spectator, seats: room.seats.map(({ id, name, team, ai, ready, connection }) => ({ id, name, team, ai, ready, connection })),
@@ -540,13 +539,14 @@ export class Rooms {
     }
   }
 
+  private async keepOwner(runtime: Runtime) {
+    if (performance.now() >= runtime.stopAt) throw new RoomError('試合サーバーに再接続してください', 503);
+    if (performance.now() >= runtime.renewAt) await this.update(runtime, () => undefined, true);
+  }
+
   private async run(runtime: Runtime) {
     const now = Date.now();
-    if (performance.now() >= runtime.stopAt) { this.stop(runtime); return; }
-    if (performance.now() >= runtime.renewAt) {
-      try { await this.update(runtime, () => undefined, true); }
-      catch { this.stop(runtime); return; }
-    }
+    await this.keepOwner(runtime);
     for (const link of runtime.links.values()) {
       if (now - link.lastPong > 45_000) link.ws.terminate();
       else if (now % 10_000 < TICK_MS * 2 && link.ws.readyState === 1) link.ws.ping();
@@ -557,7 +557,7 @@ export class Rooms {
     if (room.phase === 'countdown' && (room.startAt ?? Infinity) <= now) {
       await this.update(runtime, record => {
         if (!this.config.accepting() || record.seats.some(seat => !seat.ai && seat.connection !== 'left' && (!seat.ready || seat.connection !== 'connected'))) this.backToLobby(record);
-        else { record.phase = 'in_match'; delete record.startAt; }
+        else { record.phase = 'in_match'; delete record.startAt; delete record.notice; }
       });
       if (runtime.room.phase !== 'in_match') { this.broadcast(runtime); return; }
       runtime.game = new Match(room.activeMatch!, room.epoch, room.seats.filter(s => s.connection !== 'left'), room.settings.seasonSeconds, randomBytes(4).readUInt32LE());
@@ -578,21 +578,24 @@ export class Rooms {
       game.step(room.seats);
       if (game.result && performance.now() < runtime.stopAt) {
         await this.store.save({ id: game.id, roomId: room.id, result: game.result, expiresAt: now + HISTORY_MS, events: game.events,
-          readers: [...room.seats.filter(s => !s.ai && s.connection !== 'left').map(s => s.id), ...room.spectators.filter(s => s.allowed).map(s => s.id)] }, this.instance, room.epoch);
+          readers: [...room.seats.filter(s => !s.ai && s.connection !== 'left').map(s => s.id), ...room.spectators.filter(s => s.allowed).map(s => s.id)] },
+        this.instance, room.epoch, () => this.keepOwner(runtime));
         const finished = await this.store.room(room.id);
-        if (finished) runtime.room = finished;
+        if (finished) { runtime.room = finished; runtime.game = undefined; }
       }
     }
     this.broadcast(runtime);
   }
 
-  private async step() {
-    if (this.ticking) return;
-    this.ticking = true;
-    try {
-      await Promise.all([...this.running.values()].map(runtime => this.sequential(runtime.room.id, async () => {
-        try { await this.run(runtime); } catch { this.stop(runtime); }
-      })));
-    } finally { this.ticking = false; }
+  private step() {
+    for (const runtime of this.running.values()) {
+      if (runtime.ticking) continue;
+      runtime.ticking = true;
+      void this.sequential(runtime.room.id, async () => {
+        try { await this.run(runtime); }
+        catch { this.stop(runtime); }
+        finally { runtime.ticking = false; }
+      });
+    }
   }
 }

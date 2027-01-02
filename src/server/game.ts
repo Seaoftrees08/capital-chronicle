@@ -217,6 +217,10 @@ export class Match {
     return this.units.some(u => u.barracks === id) || this.enlistments.some(e => e.barracks === id);
   }
   private has(team: TeamId, name: string) { return this.teams[team].research.includes(name); }
+
+  private researchCost(team: TeamId, advance: boolean) {
+    return Math.ceil((advance ? 8 : 4) * this.startingSizes[team] / 3);
+  }
   private pay(seat: Seat, cost: number, label: string, farm = false) {
     const team = this.teams[seat.team];
     if (team.funds < cost) {
@@ -308,7 +312,7 @@ export class Match {
             || tech.requires.some(r => !team.research.includes(r)) || team.research.includes(tech.name)
             || this.jobs.some(j => j.team === seat.team && j.name === tech.name || j.facility === f.id)
             || this.jobs.filter(j => j.team === seat.team).length >= 2) return '研究条件または研究施設を確認してください';
-        const cost = Math.ceil((tech.advance ? 8 : 4) * this.startingSizes[seat.team] / 3);
+        const cost = this.researchCost(seat.team, !!tech.advance);
         if (!this.pay(seat, cost, tech.name)) return '残高不足';
         this.jobs.push({ facility: f.id, team: seat.team, name: tech.name, until: this.tick + Math.ceil(this.seasonTicks * (tech.advance ? 0.5 : 0.25)) });
         return;
@@ -682,12 +686,14 @@ export class Match {
       const lab = view.facilities.find(f => f.kind === 'lab' && f.team === seat.team && this.ready(f) && !this.jobs.some(j => j.facility === f.id));
       const barracks = view.facilities.find(f => f.kind === 'barracks' && f.owner === seat.id);
       if (field && !view.facilities.some(f => f.owner === seat.id && f.kind === 'farm')) return { kind: 'build', cell: field.id, name: 'farm' };
-      if (lab && !this.has(seat.team, '兵舎') && !this.jobs.some(j => j.team === seat.team && j.name === '兵舎') && this.teams[seat.team].funds >= 4) return { kind: 'research', name: '兵舎', facility: lab.id };
+      if (lab && !this.has(seat.team, '兵舎') && !this.jobs.some(j => j.team === seat.team && j.name === '兵舎')
+          && this.teams[seat.team].funds >= this.researchCost(seat.team, false)) return { kind: 'research', name: '兵舎', facility: lab.id };
       if (!barracks && field && this.has(seat.team, '兵舎') && this.teams[seat.team].funds >= 8) return { kind: 'build', name: 'barracks', cell: field.id };
       if (barracks && this.ready(barracks) && !this.barracksInUse(barracks.id) && this.teams[seat.team].funds >= 4) return { kind: 'enlist', name: 'infantry', facility: barracks.id };
       if (lab && this.teams[seat.team].funds >= 12) {
         const tech = TECHNOLOGIES.find(t => t.age <= this.teams[seat.team].age && !this.has(seat.team, t.name)
-          && t.requires.every(n => this.has(seat.team, n)) && !this.jobs.some(j => j.team === seat.team && j.name === t.name));
+          && t.requires.every(n => this.has(seat.team, n)) && !this.jobs.some(j => j.team === seat.team && j.name === t.name)
+          && this.teams[seat.team].funds >= this.researchCost(seat.team, !!t.advance));
         if (tech) return { kind: 'research', name: tech.name, facility: lab.id };
       }
     }
