@@ -186,20 +186,20 @@ function App() {
           {!room && <p>都を築き、共有財源で味方と戦うブラウザチーム戦。</p>}
         </div>
         <form onSubmit={e => { e.preventDefault(); void join(false); }}>
-          {!room && <label>ゲーム<select aria-label="ゲーム"><option>Capital Chronicle</option></select></label>}
-          <label>表示名<input value={name} onChange={e => setName(e.target.value)} maxLength={20} autoComplete="nickname" required /></label>
-          {!room && <label>ルーム ID<input value={incoming} onChange={e => setIncoming(e.target.value)} maxLength={12} autoCapitalize="characters" /></label>}
+          {!room && <label className="outlined-field"><span>ゲーム</span><select><option>Capital Chronicle</option></select></label>}
+          <label className="outlined-field"><span>表示名</span><input value={name} onChange={e => setName(e.target.value)} maxLength={20} autoComplete="nickname" required /></label>
+          {!room && <label className="outlined-field"><span>ルーム ID</span><input value={incoming} onChange={e => setIncoming(e.target.value)} maxLength={12} autoCapitalize="characters" /></label>}
           <button className="primary" disabled={working || !name.trim() || !(room || incoming)}>参加する</button>
         </form>
-        {!room && <><label>招待者コード（公開環境でのルーム作成用）<input type="password" value={hostCode} onChange={e => setHostCode(e.target.value)} /></label><button className="outline" disabled={working || !name.trim()} onClick={() => void join(true)}>ルームを作成</button></>}
-        <details><summary>別端末から移行</summary><label>移行コード<input value={transfer} onChange={e => setTransfer(e.target.value)} /></label><button disabled={working || !(room || incoming) || !transfer} onClick={() => void useTransfer()}>この端末に移行</button></details>
+        {!room && <><label className="outlined-field"><span>招待者コード（公開環境でのルーム作成用）</span><input type="password" value={hostCode} onChange={e => setHostCode(e.target.value)} /></label><button className="outline" disabled={working || !name.trim()} onClick={() => void join(true)}>ルームを作成</button></>}
+        <details><summary>別端末から移行</summary><label className="outlined-field"><span>移行コード</span><input value={transfer} onChange={e => setTransfer(e.target.value)} /></label><button disabled={working || !(room || incoming) || !transfer} onClick={() => void useTransfer()}>この端末に移行</button></details>
       </section>}
       {view && joined && (view.phase === 'lobby' || view.phase === 'countdown') && <section className="lobby">
         <div className="heading"><h1>ロビー</h1><button className="outline" onClick={() => void copyInvite()}>招待URLをコピー</button></div>
         {view.phase === 'countdown' && <p className="notice" role="status">開始まで {Math.ceil(view.countDownMs / 1000)} 秒</p>}
         {host && <div className="settings">
-          <label>対戦形式<select value={view.settings.cooperative === false ? 'manual' : 'cooperative'} onChange={e => send({ type: 'format', cooperative: e.target.value === 'cooperative' })}><option value="cooperative">対AI協力</option><option value="manual">手動編成</option></select></label>
-          <label>シーズン秒数<input key={view.settings.seasonSeconds} type="number" min="1" max="120" defaultValue={view.settings.seasonSeconds} onBlur={e => send({ type: 'season', seconds: Number(e.target.value) })} /></label>
+          <label className="outlined-field"><span>対戦形式</span><select value={view.settings.cooperative === false ? 'manual' : 'cooperative'} onChange={e => send({ type: 'format', cooperative: e.target.value === 'cooperative' })}><option value="cooperative">対AI協力</option><option value="manual">手動編成</option></select></label>
+          <label className="outlined-field"><span>シーズン秒数</span><input key={view.settings.seasonSeconds} type="number" min="1" max="120" defaultValue={view.settings.seasonSeconds} onBlur={e => send({ type: 'season', seconds: Number(e.target.value) })} /></label>
           <label className="check"><input type="checkbox" checked={view.settings.spectators} onChange={e => send({ type: 'spectators', allowed: e.target.checked })} />観戦を許可</label>
         </div>}
         <div className="columns">{sides.map((label, team) => <section className="panel" key={label}><h2 className="team-heading"><span className={`team-shape${team === 1 ? ' red' : ''}`} aria-hidden="true" />{label}</h2>
@@ -275,7 +275,7 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
       case 'ArrowDown': focusCell(Math.min(game.height - 1, y + 1) * game.width + x); break;
       case 'ArrowLeft': focusCell(y * game.width + Math.max(0, x - 1)); break;
       case 'ArrowRight': focusCell(y * game.width + Math.min(game.width - 1, x + 1)); break;
-      case 'Enter': case ' ': choose(position); break;
+      case 'Enter': case ' ': if (!event.repeat) choose(position); break;
       case 'Escape': setMode(''); setUnit(undefined); break;
       default: return;
     }
@@ -296,6 +296,13 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
     trackDrag(event);
     drag.current = null;
     if (gesture.moved) return;
+    const viewport = map.current;
+    if (!viewport) return;
+    const boundary = viewport.getBoundingClientRect();
+    const left = boundary.left + viewport.clientLeft;
+    const top = boundary.top + viewport.clientTop;
+    if (event.clientX < left || event.clientX >= left + viewport.clientWidth ||
+        event.clientY < top || event.clientY >= top + viewport.clientHeight) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.floor((event.clientX - rect.left) / rect.width * game.width);
     const y = Math.floor((event.clientY - rect.top) / rect.height * game.height);
@@ -342,6 +349,17 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
     cursorUnit && `${sides[cursorUnit.team]}の${UNITS[cursorUnit.kind]}`,
   ].filter(Boolean).join('、') : '';
 
+  function chooseCoordinates(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const column = Number(fields.get('column'));
+    const row = Number(fields.get('row'));
+    if (!Number.isInteger(column) || !Number.isInteger(row) || column < 1 || column > game.width || row < 1 || row > game.height) return;
+    const id = (row - 1) * game.width + column - 1;
+    focusCell(id);
+    choose(id);
+  }
+
   return <section className="battlefield">
     <div className="battle-head"><h1 className="sr-only">戦場</h1><strong>{Math.floor(game.season / 4) + 1}年目 {seasons[game.season % 4]}</strong><span>残り {Math.ceil((game.seasonTicks - game.tick % game.seasonTicks) / 10)}秒</span>{treasury && <strong>{eras[treasury.age]} · 財源 {treasury.funds}</strong>}{game.paused && <span role="status">一時停止中</span>}</div>
     <div className="battle-layout">
@@ -362,10 +380,17 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
         <p id={instructionsId} className="hint">{mode ? '対象セルをタップするか、矢印と Enter で選択します。' : seat ? '部隊と目的地を選ぶと移動します。タップ、または矢印と Enter を使えます。' : '観戦中'}</p>
         <p className="sr-only" role="status">{keyboardActive ? cursorLabel : ''}</p>
         <div className="map-legend"><span><i className="team-shape" aria-hidden="true" />青軍</span><span><i className="team-shape red" aria-hidden="true" />朱軍</span></div>
+        <details><summary>座標でセルを選ぶ</summary>
+          <form className="settings coordinate-form" onSubmit={chooseCoordinates}>
+            <label className="outlined-field"><span>列</span><input name="column" type="number" min="1" max={game.width} required /></label>
+            <label className="outlined-field"><span>行</span><input name="row" type="number" min="1" max={game.height} required /></label>
+            <button className="outline">セルを選択</button>
+          </form>
+        </details>
       </div>
       <aside className="panel control"><h2>{cell ? `セル ${cell.id} · ${terrainLabels[cell.terrain]}` : '命令'}</h2>
-        {cell && <p>{cell.team === null ? '中立・未確認' : sides[cell.team]}{building && ` · ${FACILITIES[building.kind]}`}{picked && ` · ${UNITS[picked.kind]}`}</p>}
-        {unit && <><h3>{UNITS[unit.kind]} · 耐久 {unit.hp}</h3><div className="actions">
+        {cell && <p role="status"><span className="sr-only">セル {cell.id}、{terrainLabels[cell.terrain]}、</span>{cell.team === null ? '中立・未確認' : sides[cell.team]}{building && ` · ${FACILITIES[building.kind]}${building.readyAt > game.tick || building.remaining !== undefined ? '（建設中）' : ''}`}{picked && ` · ${UNITS[picked.kind]}`}</p>}
+        {unit && <><h3>{UNITS[unit.kind]} · 耐久 {unit.hp}</h3><p>部隊の現在地：セル {unit.cell}</p><div className="actions">
           <button onClick={() => { setUnit(undefined); setMode(''); }}>選択取消</button>
           <button onClick={() => { setMode(''); order({ kind: 'stop', unit: unit.id }); }}>停止</button>
           <button onClick={() => setMode('retreat')}>撤退</button><button onClick={() => order({ kind: 'disband', unit: unit.id })}>解体</button>

@@ -36,7 +36,8 @@
   --map-cursor: #ffffff;
   --map-blue: #164480;
   --map-red: #8a3325;
-  --map-ink: #17221c;
+  --map-facility: #f5fbf7;
+  --map-ink: #171d1b;
   --map-label: #ffffff;
 }
 
@@ -64,7 +65,8 @@
     --map-grid: #182723;
     --map-selected: #b7fff0;
     --map-cursor: #ffffff;
-    --map-ink: #ffffff;
+    --map-facility: #101513;
+    --map-ink: #dfe4e0;
   }
 }
 
@@ -110,6 +112,8 @@ button:disabled {
   --button-outline: transparent;
   cursor: default;
 }
+button:is(.outline, .text-button):disabled { --button-background: transparent; }
+button.outline:disabled { --button-outline: color-mix(in srgb, var(--md-on-surface) 12%, transparent); }
 :where(button, input, select, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--md-primary);
   outline-offset: 2px;
@@ -120,10 +124,32 @@ input:not([type="checkbox"]), select {
   min-block-size: 52px;
   padding: .65rem .9rem;
   border: 1px solid var(--md-outline);
-  border-radius: var(--md-radius-small);
+  border-radius: 4px;
   color: var(--md-on-surface);
   background: var(--md-surface);
 }
+.outlined-field {
+  position: relative;
+  margin-block-start: .45rem;
+}
+.outlined-field > span {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: .75rem;
+  max-inline-size: calc(100% - 1.5rem);
+  padding-inline: .25rem;
+  transform: translateY(-50%);
+  background: var(--field-background, var(--md-surface));
+  font: 500 .75rem / 1rem var(--md-font);
+  overflow-wrap: anywhere;
+}
+.outlined-field > :is(input, select) {
+  min-block-size: 56px;
+  background: var(--field-background, var(--md-surface));
+  font: var(--md-body);
+}
+.outlined-field:focus-within > span { color: var(--md-primary); }
+.outlined-field > :is(input, select):focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
 input[type="number"] { max-inline-size: 9rem; }
 label.check {
   min-block-size: 48px;
@@ -176,6 +202,7 @@ button.wordmark {
 }
 main { max-inline-size: 1440px; margin-inline: auto; padding: clamp(.875rem, 3vw, 2.5rem); }
 .panel, .opening {
+  --field-background: var(--md-surface-container);
   min-inline-size: 0;
   padding: clamp(1rem, 2vw, 1.5rem);
   border-radius: var(--md-radius-large);
@@ -213,6 +240,7 @@ main { max-inline-size: 1440px; margin-inline: auto; padding: clamp(.875rem, 3vw
 .heading, .columns, .settings { margin-block-end: 1rem; }
 .settings { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem 1rem; }
 .settings select { min-inline-size: 10rem; }
+.coordinate-form input { width: 5.5rem; }
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .team-heading { display: flex; align-items: center; gap: .65rem; }
 .team-shape {

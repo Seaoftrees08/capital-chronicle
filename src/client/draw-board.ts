@@ -50,28 +50,38 @@ export function drawBoard(canvas: HTMLCanvasElement, game: GameView, size: numbe
     ctx.fillStyle = factions[city.team];
     ctx.fillRect(x - 14, y - 14, 28, 28);
     ctx.fillStyle = text;
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('都', x, y - 5);
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('都', x, y - 8);
     ctx.fillRect(x - 12, y + 11, 24 * city.hp / 25, 2);
   }
-  const ink = color('ink');
+  const ink = color('ink'), badge = color('facility');
   for (const facility of game.facilities) {
     const [x, y] = center(facility.cell);
-    ctx.globalAlpha = facility.readyAt > game.tick || facility.remaining !== undefined ? .72 : 1;
+    const pending = facility.readyAt > game.tick || facility.remaining !== undefined;
+    ctx.beginPath();
+    ctx.roundRect(x - 10, y - 16, 20, 14, 4);
+    ctx.fillStyle = badge;
+    ctx.fill();
+    if (pending) {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.fillStyle = ink;
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.fillText(glyphs[facility.kind], x, y - 9);
   }
-  ctx.globalAlpha = 1;
   for (const unit of game.units.filter(unit => !unit.onboard)) {
     const [x, y] = center(unit.cell);
     ctx.beginPath();
-    if (unit.team === 0) ctx.arc(x, y + 4, 10, 0, 2 * Math.PI);
+    if (unit.team === 0) ctx.arc(x, y + 6, 9, 0, 2 * Math.PI);
     else {
-      ctx.moveTo(x, y - 8);
-      ctx.lineTo(x + 12, y + 4);
+      ctx.moveTo(x, y - 4);
+      ctx.lineTo(x + 10, y + 6);
       ctx.lineTo(x, y + 16);
-      ctx.lineTo(x - 12, y + 4);
+      ctx.lineTo(x - 10, y + 6);
       ctx.closePath();
     }
     ctx.fillStyle = factions[unit.team];
@@ -79,7 +89,7 @@ export function drawBoard(canvas: HTMLCanvasElement, game: GameView, size: numbe
     if (unit.id === unitId) { ctx.lineWidth = 2; ctx.strokeStyle = text; ctx.stroke(); }
     ctx.fillStyle = text;
     ctx.font = 'bold 11px sans-serif';
-    ctx.fillText(glyphs[unit.kind], x, y + 4);
+    ctx.fillText(glyphs[unit.kind], x, y + 6);
   }
   if (selected !== undefined) {
     ctx.lineWidth = 3;

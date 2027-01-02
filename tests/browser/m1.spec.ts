@@ -34,6 +34,18 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   await expect(a.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
   await expect(b.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
   const board = b.getByRole('img', { name: '戦場の盤面' });
+  await board.evaluate(canvas => {
+    const bounds = canvas.parentElement!.getBoundingClientRect();
+    // Dispatch to the canvas to reproduce implicit touch pointer capture at the clipped edge.
+    const sendTouch = (type: string, clientX: number) => canvas.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerId: 4, pointerType: 'touch', isPrimary: true, button: 0,
+      clientX, clientY: bounds.top + 40,
+    }));
+    sendTouch('pointerdown', bounds.right - 3);
+    sendTouch('pointermove', bounds.right + 2);
+    sendTouch('pointerup', bounds.right + 2);
+  });
+  await expect(b.getByRole('heading', { name: '命令' })).toBeVisible();
   async function tapCell(column: number, row: number) {
     const bounds = (await board.boundingBox())!;
     await board.tap({ position: { x: (column + 0.5) * bounds.width / 19, y: (row + 0.5) * bounds.height / 15 } });
@@ -145,8 +157,18 @@ test('operates the battlefield with a keyboard and ignores a drag returning to i
   await board.press('ArrowRight');
   await board.press('Enter');
   await expect(page.getByRole('heading', { name: 'セル 117 · 平地' })).toBeVisible();
+  await expect(page.getByText('部隊の現在地：セル 117')).toBeVisible();
   await board.press('Escape');
   await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toHaveCount(0);
   await board.press('Tab');
   await expect(board).not.toBeFocused();
+
+  await page.getByText('座標でセルを選ぶ', { exact: true }).click();
+  await page.getByRole('spinbutton', { name: '列' }).fill('4');
+  await page.getByRole('spinbutton', { name: '行' }).fill('7');
+  await page.getByRole('button', { name: 'セルを選択', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toBeVisible();
+  await page.getByRole('spinbutton', { name: '行' }).fill('8');
+  await page.getByRole('button', { name: 'セルを選択', exact: true }).click();
+  await expect(page.getByText('部隊の現在地：セル 136')).toBeVisible();
 });
