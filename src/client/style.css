@@ -272,7 +272,7 @@ main { max-inline-size: 1440px; margin-inline: auto; padding: clamp(.875rem, 3vw
   border-radius: var(--md-radius-medium);
   background: var(--md-surface-high);
 }
-.map-scroll canvas { display: block; inline-size: 100%; min-inline-size: 525px; block-size: auto; cursor: crosshair; touch-action: pan-x pan-y; }
+.map-scroll canvas { display: block; inline-size: 100%; min-inline-size: 525px; block-size: auto; cursor: crosshair; touch-action: pan-x pan-y pinch-zoom; }
 .map-legend { margin-block-start: .6rem; gap: .5rem 1rem; font: var(--md-label); }
 .map-legend span { display: inline-flex; align-items: center; gap: .45rem; }
 .hint { margin-block-start: .65rem; font: var(--md-label); }

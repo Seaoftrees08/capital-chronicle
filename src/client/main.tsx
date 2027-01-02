@@ -28,6 +28,25 @@ function resultText(result: RoomView['lastResult']) {
   return result.result.winner === null ? '引き分け' : `${sides[result.result.winner]}の勝利`;
 }
 
+function formatCell(id: number, width: number) {
+  return `${id % width + 1}列 ${Math.floor(id / width) + 1}行（セル ${id}）`;
+}
+
+function LobbyHeading({ room }: { room: string }) {
+  const [info, setInfo] = useState('');
+
+  async function copyInvite() {
+    const url = `${location.origin}/join/${room}`;
+    try { await navigator.clipboard.writeText(url); setInfo('招待URLをコピーしました'); }
+    catch { setInfo(url); }
+  }
+
+  return <>
+    <div className="heading"><h1>ロビー</h1><button className="outline" onClick={() => void copyInvite()}>招待URLをコピー</button></div>
+    <p className={info ? 'notice' : undefined} role="status">{info}</p>
+  </>;
+}
+
 function App() {
   const [room, setRoom] = useState(startingRoom);
   const [joined, setJoined] = useState(() => !!startingRoom && localStorage.getItem(`cc.join.${startingRoom}`) === '1');
@@ -36,7 +55,6 @@ function App() {
   const [hostCode, setHostCode] = useState('');
   const [incoming, setIncoming] = useState('');
   const [notice, setNotice] = useState('');
-  const [info, setInfo] = useState('');
   const [connection, setConnection] = useState('');
   const [transfer, setTransfer] = useState('');
   const [history, setHistory] = useState<GameEvent[]>();
@@ -119,7 +137,7 @@ function App() {
   }
 
   function enter(id: string) {
-    setRoom(id); setJoined(true); setView(undefined); setNotice(''); setInfo(''); setHistory(undefined); setPastMatches(undefined);
+    setRoom(id); setJoined(true); setView(undefined); setNotice(''); setHistory(undefined); setPastMatches(undefined);
     localStorage.setItem(`cc.join.${id}`, '1');
     location.hash = '';
     window.history.replaceState(null, '', `/room/${id}`);
@@ -161,15 +179,9 @@ function App() {
     catch (error) { setNotice((error as Error).message); }
   }
 
-  async function copyInvite() {
-    const url = `${location.origin}/join/${room}`;
-    try { await navigator.clipboard.writeText(url); setInfo('招待URLをコピーしました'); }
-    catch { setInfo(url); }
-  }
-
   const player = view?.seats.find(s => s.id === view.self);
   const host = view?.self && view.self === view.host;
-  function home() { setRoom(''); setJoined(false); setView(undefined); setHistory(undefined); setPastMatches(undefined); setNotice(''); setInfo(''); setConnection(''); window.history.replaceState(null, '', '/'); }
+  function home() { setRoom(''); setJoined(false); setView(undefined); setHistory(undefined); setPastMatches(undefined); setNotice(''); setConnection(''); window.history.replaceState(null, '', '/'); }
 
   return <>
     <header className="top">
@@ -178,7 +190,6 @@ function App() {
     </header>
     <main>
       {notice && <p className="notice" role="alert">{notice}</p>}
-      {info && <p className="notice" role="status">{info}</p>}
       {view?.notice && <p className="notice" role="status">{view.notice.text}</p>}
       {connection && <p className="notice" role="status">{connection}</p>}
       {!joined && <section className="opening">
@@ -195,7 +206,7 @@ function App() {
         <details><summary>別端末から移行</summary><label className="outlined-field"><span>移行コード</span><input value={transfer} onChange={e => setTransfer(e.target.value)} /></label><button disabled={working || !(room || incoming) || !transfer} onClick={() => void useTransfer()}>この端末に移行</button></details>
       </section>}
       {view && joined && (view.phase === 'lobby' || view.phase === 'countdown') && <section className="lobby">
-        <div className="heading"><h1>ロビー</h1><button className="outline" onClick={() => void copyInvite()}>招待URLをコピー</button></div>
+        <LobbyHeading key={room} room={room} />
         {view.phase === 'countdown' && <p className="notice" role="status">開始まで {Math.ceil(view.countDownMs / 1000)} 秒</p>}
         {host && <div className="settings">
           <label className="outlined-field"><span>対戦形式</span><select value={view.settings.cooperative === false ? 'manual' : 'cooperative'} onChange={e => send({ type: 'format', cooperative: e.target.value === 'cooperative' })}><option value="cooperative">対AI協力</option><option value="manual">手動編成</option></select></label>
@@ -213,9 +224,11 @@ function App() {
       {view && joined && host && view.phase === 'in_match' && <label className="check"><input type="checkbox" checked={view.settings.spectators} onChange={e => send({ type: 'spectators', allowed: e.target.checked })} />観戦を許可</label>}
       {view?.lastResult && ['lobby', 'results', 'closed'].includes(view.phase) && <section className="panel result"><h2>{resultText(view.lastResult)}</h2><div className="actions"><button onClick={() => void readHistory(view.lastResult!.id)}>年表を表示</button>{joined && host && view.phase === 'results' && <button className="primary" onClick={() => { setHistory(undefined); send({ type: 'rematch' }); }}>同じルームで再戦</button>}</div></section>}
       {room && (!view || view.phase !== 'in_match') && <section className="panel result">
-        <button onClick={() => void listHistories()}>過去の試合を表示</button>
+        <div className="actions">
+          <button onClick={() => void listHistories()}>過去の試合を表示</button>
+          {pastMatches?.map(entry => <button key={entry.id} onClick={() => void readHistory(entry.id)}>{new Date((entry.expiresAt ?? 0) - 86_400_000).toLocaleString()} · {resultText(entry)}</button>)}
+        </div>
         {pastMatches?.length === 0 && <p>閲覧可能な年表はありません</p>}
-        {pastMatches?.map(entry => <button key={entry.id} onClick={() => void readHistory(entry.id)}>{new Date((entry.expiresAt ?? 0) - 86_400_000).toLocaleString()} · {resultText(entry)}</button>)}
         {history && <EventList events={history} />}
       </section>}
       {joined && player && <details className="room-tools"><summary>別端末へ移行</summary><button className="outline" onClick={() => send({ type: 'transfer' })}>移行コードを発行</button>{transfer && <p className="break">{transfer}</p>}</details>}
@@ -339,7 +352,7 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
   const cursorUnit = game.units.find(unit => unit.cell === cursor && !unit.onboard);
   const cursorCity = game.cities.find(city => city.cell === cursor && city.hp > 0);
   const cursorLabel = cursorCell ? [
-    `セル ${cursorCell.id}`, terrainLabels[cursorCell.terrain], cursorTeam == null ? '中立・未確認' : sides[cursorTeam],
+    formatCell(cursorCell.id, game.width), terrainLabels[cursorCell.terrain], cursorTeam == null ? '中立・未確認' : sides[cursorTeam],
     cursorCity && `${sides[cursorCity.team]}の都`, cursorFacility && FACILITIES[cursorFacility.kind],
     cursorUnit && `${sides[cursorUnit.team]}の${UNITS[cursorUnit.kind]}`,
   ].filter(Boolean).join('、') : '';
@@ -376,6 +389,7 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
         <p className="sr-only" role="status">{keyboardActive ? cursorLabel : ''}</p>
         <div className="map-legend"><span><i className="team-shape" aria-hidden="true" />青軍</span><span><i className="team-shape red" aria-hidden="true" />朱軍</span></div>
         <details><summary>座標でセルを選ぶ</summary>
+          <p className="hint">左上は1列 1行。盤面は{game.width}列 × {game.height}行です。</p>
           <form className="settings coordinate-form" onSubmit={chooseCoordinates}>
             <label className="outlined-field"><span>列</span><input name="column" type="number" min="1" max={game.width} required /></label>
             <label className="outlined-field"><span>行</span><input name="row" type="number" min="1" max={game.height} required /></label>
@@ -383,9 +397,14 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
           </form>
         </details>
       </div>
-      <aside className="panel control"><h2>{cell ? `セル ${cell.id} · ${terrainLabels[cell.terrain]}` : '命令'}</h2>
-        {cell && <p role="status"><span className="sr-only">セル {cell.id}、{terrainLabels[cell.terrain]}、</span>{cell.team === null ? '中立・未確認' : sides[cell.team]}{building && ` · ${FACILITIES[building.kind]}${building.readyAt > game.tick || building.remaining !== undefined ? '（建設中）' : ''}`}{picked && ` · ${UNITS[picked.kind]}`}</p>}
-        {unit && <><h3>{UNITS[unit.kind]} · 耐久 {unit.hp}</h3><p>部隊の現在地：セル {unit.cell}</p><div className="actions">
+      <aside className="panel control"><h2>{cell ? `${formatCell(cell.id, game.width)} · ${terrainLabels[cell.terrain]}` : '命令'}</h2>
+        <p role="status" className={cell ? undefined : 'sr-only'}>{cell && <>
+          <span className="sr-only">{formatCell(cell.id, game.width)}、{terrainLabels[cell.terrain]}、</span>
+          {cell.team === null ? '中立・未確認' : sides[cell.team]}
+          {building && ` · ${FACILITIES[building.kind]}${building.readyAt > game.tick || building.remaining !== undefined ? '（建設中）' : ''}`}
+          {picked && ` · ${UNITS[picked.kind]}`}
+        </>}</p>
+        {unit && <><h3>{UNITS[unit.kind]} · 耐久 {unit.hp}</h3><p>部隊の現在地：{formatCell(unit.cell, game.width)}</p><div className="actions">
           <button onClick={() => { setUnit(undefined); setMode(''); }}>選択取消</button>
           <button onClick={() => { setMode(''); order({ kind: 'stop', unit: unit.id }); }}>停止</button>
           <button onClick={() => setMode('retreat')}>撤退</button><button onClick={() => order({ kind: 'disband', unit: unit.id })}>解体</button>

@@ -14,9 +14,15 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   const { defaultBrowserType: _browser, ...touchOptions } = devices['Pixel 7'];
   const phone = await browser.newContext({ ...touchOptions, baseURL });
   const a = await desktop.newPage(); const b = await phone.newPage();
+  await a.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } });
+  });
   const errors: string[] = [];
   a.on('pageerror', error => errors.push(error.message)); b.on('pageerror', error => errors.push(error.message));
   const room = await invite(a, '青 A');
+  await a.getByRole('button', { name: '招待URLをコピー' }).click();
+  const inviteCopy = a.getByText('招待URLをコピーしました', { exact: true });
+  await expect(inviteCopy).toBeVisible();
   await b.goto(`/join/${room}`);
   await b.getByLabel('表示名').fill('朱 B');
   await b.getByRole('button', { name: '参加する' }).tap();
@@ -32,6 +38,7 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   await expect(a.getByRole('listitem').filter({ hasText: '朱 B' })).toContainText('準備完了');
   await a.getByRole('button', { name: '試合開始' }).click();
   await expect(a.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
+  await expect(inviteCopy).toHaveCount(0);
   await expect(b.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
   const board = b.getByRole('img', { name: '戦場の盤面' });
   await board.evaluate(canvas => {
@@ -78,6 +85,7 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   await expect(a.getByText('試合終了', { exact: false })).toBeVisible();
   await a.getByRole('button', { name: '同じルームで再戦' }).click();
   await expect(a.getByRole('heading', { name: 'ロビー' })).toBeVisible();
+  await expect(inviteCopy).toHaveCount(0);
   expect(errors).toEqual([]);
   await desktop.close(); await phone.close();
 });
@@ -85,7 +93,13 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
 test('direct room ID, spectator rights, and observer invalid commands', async ({ browser, baseURL }) => {
   const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext({ baseURL })));
   const [a, b, c] = await Promise.all(contexts.map(context => context.newPage()));
+  await a.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('Clipboard unavailable'); } } });
+  });
   const room = await invite(a, 'Host');
+  await a.getByRole('button', { name: '招待URLをコピー' }).click();
+  const inviteFallback = a.getByText(`${new URL(a.url()).origin}/join/${room}`, { exact: true });
+  await expect(inviteFallback).toBeVisible();
   await b.goto('/');
   await b.getByLabel('表示名').fill('Guest');
   await b.getByLabel('ルーム ID').fill(room);
@@ -98,6 +112,7 @@ test('direct room ID, spectator rights, and observer invalid commands', async ({
   await expect(a.getByRole('listitem').filter({ hasText: 'Guest' })).toContainText('準備完了');
   await a.getByRole('button', { name: '試合開始' }).click();
   await expect(a.getByRole('img', { name: '戦場の盤面' })).toBeVisible();
+  await expect(inviteFallback).toHaveCount(0);
   await c.goto(`/join/${room}`);
   await c.getByLabel('表示名').fill('Observer');
   await c.getByRole('button', { name: '参加する' }).click();
@@ -164,24 +179,29 @@ test('operates the battlefield with a keyboard and ignores a drag returning to i
   await expect(page.getByRole('heading', { name: '命令' })).toBeVisible();
 
   const board = page.getByRole('group', { name: '盤面操作' });
+  const selectionStatus = page.getByRole('complementary').getByRole('status');
+  await expect(selectionStatus).toHaveText('');
   await board.focus();
   await board.press('Enter');
   await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toBeVisible();
+  await expect(selectionStatus).toContainText('3列 7行（セル 116）');
   await board.press('ArrowRight');
+  await expect(page.getByRole('status').filter({ hasText: /4列 7行（セル 117）、平地/ }).first()).toBeAttached();
   await board.press('Enter');
-  await expect(page.getByRole('heading', { name: 'セル 117 · 平地' })).toBeVisible();
-  await expect(page.getByText('部隊の現在地：セル 117')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '4列 7行（セル 117） · 平地' })).toBeVisible();
+  await expect(page.getByText('部隊の現在地：4列 7行（セル 117）')).toBeVisible();
   await board.press('Escape');
   await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toHaveCount(0);
   await board.press('Tab');
   await expect(board).not.toBeFocused();
 
   await page.getByText('座標でセルを選ぶ', { exact: true }).click();
+  await expect(page.getByText('左上は1列 1行。盤面は19列 × 15行です。')).toBeVisible();
   await page.getByRole('spinbutton', { name: '列' }).fill('4');
   await page.getByRole('spinbutton', { name: '行' }).fill('7');
   await page.getByRole('button', { name: 'セルを選択', exact: true }).click();
   await expect(page.getByRole('heading', { name: /歩兵 · 耐久/ })).toBeVisible();
   await page.getByRole('spinbutton', { name: '行' }).fill('8');
   await page.getByRole('button', { name: 'セルを選択', exact: true }).click();
-  await expect(page.getByText('部隊の現在地：セル 136')).toBeVisible();
+  await expect(page.getByText('部隊の現在地：4列 8行（セル 136）')).toBeVisible();
 });
