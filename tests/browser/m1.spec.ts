@@ -37,13 +37,16 @@ test('desktop and touch player join, reject a non-host action, reconnect and fin
   await board.evaluate(canvas => {
     const bounds = canvas.parentElement!.getBoundingClientRect();
     // Dispatch to the canvas to reproduce implicit touch pointer capture at the clipped edge.
-    const sendTouch = (type: string, clientX: number) => canvas.dispatchEvent(new PointerEvent(type, {
+    const sendTouch = (type: string, clientX: number, clientY: number) => canvas.dispatchEvent(new PointerEvent(type, {
       bubbles: true, pointerId: 4, pointerType: 'touch', isPrimary: true, button: 0,
-      clientX, clientY: bounds.top + 40,
+      clientX, clientY,
     }));
-    sendTouch('pointerdown', bounds.right - 3);
-    sendTouch('pointermove', bounds.right + 2);
-    sendTouch('pointerup', bounds.right + 2);
+    sendTouch('pointerdown', bounds.right - 3, bounds.top + 40);
+    sendTouch('pointermove', bounds.right + 2, bounds.top + 40);
+    sendTouch('pointerup', bounds.right + 2, bounds.top + 40);
+    sendTouch('pointerdown', bounds.left + 7, bounds.top + 7);
+    sendTouch('pointermove', bounds.left + 2, bounds.top + 2);
+    sendTouch('pointerup', bounds.left + 2, bounds.top + 2);
   });
   await expect(b.getByRole('heading', { name: '命令' })).toBeVisible();
   async function tapCell(column: number, row: number) {
@@ -130,6 +133,16 @@ test('joins by desktop invite and compact touch room ID with the dark theme', as
   await expect(phone.getByRole('heading', { name: 'ロビー' })).toBeVisible();
   await expect(phone.getByRole('banner')).toContainText(roomId);
   expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  for (const player of [host, invitee]) await player.getByRole('button', { name: '準備完了', exact: true }).click();
+  await phone.getByRole('button', { name: '準備完了', exact: true }).tap();
+  for (const name of ['Host', 'Desktop', 'Touch']) {
+    await expect(host.getByRole('listitem').filter({ hasText: name })).toContainText('準備完了');
+  }
+  await host.getByRole('button', { name: '試合開始' }).click();
+  const battlefield = phone.getByRole('group', { name: '盤面操作' });
+  await expect(battlefield).toBeVisible();
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect(await battlefield.evaluate(viewport => viewport.scrollWidth > viewport.clientWidth)).toBe(true);
   await phone.getByRole('button', { name: 'Capital Chronicle' }).tap();
   await expect(phone).toHaveURL(/\/$/);
   await host.close(); await invitee.close(); await phone.close();

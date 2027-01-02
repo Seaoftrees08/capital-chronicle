@@ -296,13 +296,8 @@ function Board({ game, seat, team, order }: { game: GameView; seat?: string; tea
     trackDrag(event);
     drag.current = null;
     if (gesture.moved) return;
-    const viewport = map.current;
-    if (!viewport) return;
-    const boundary = viewport.getBoundingClientRect();
-    const left = boundary.left + viewport.clientLeft;
-    const top = boundary.top + viewport.clientTop;
-    if (event.clientX < left || event.clientX >= left + viewport.clientWidth ||
-        event.clientY < top || event.clientY >= top + viewport.clientHeight) return;
+    // Pointer capture can target the canvas after the touch leaves its visible clip.
+    if (document.elementFromPoint(event.clientX, event.clientY) !== event.currentTarget) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.floor((event.clientX - rect.left) / rect.width * game.width);
     const y = Math.floor((event.clientY - rect.top) / rect.height * game.height);
